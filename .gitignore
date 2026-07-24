@@ -1,0 +1,30 @@
+# ── Python virtual environments ──
+venv/
+.venv/
+env/
+
+# ── Secrets / local config ──
+.env
+*.env
+!.env.example
+
+# ── Python caches / build artifacts ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# ── Logs ──
+logs/*.log
+*.log
+
+# ── Office / editor temp files ──
+~$*
+*.swp
+*.swo
+
+# ── IDE / OS ──
+.vscode/
+.idea/
+.DS_Store

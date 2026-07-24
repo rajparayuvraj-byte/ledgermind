@@ -121,5 +121,144 @@ and a reachable PostgreSQL. Exit codes: `0` ok, `1` reconciliation FAIL, `2` ext
 6. **No tests exist yet.** Testing is the current milestone (see `roadmap.md`).
 
 When you touch any of these, update this section and `roadmap.md`.
+
+---
+
+## Testing & verification — START HERE if you're picking this up to test
+
+Goal of this milestone: **prove a full extraction lands in local Postgres with the
+financial data intact and correct**, then push the fixes to `main` so the tools/agent
+work can begin. Nothing above the pipeline can be trusted until this is green.
+
+### 0. One-time setup (fresh clone)
+
+```bash
+cd ledgermind-backend
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+
+cp .env.example .env      # .env is git-ignored — you must create your own
+# edit .env: TALLY_URL (http://localhost:9000 or an ngrok URL), DB_* creds,
+#            CHUNK_INTERVAL (start with "monthly" — far fewer HTTP calls than daily)
+
+createdb ledgermind       # schema + matviews auto-create on first run
+```
+You also need: **Tally running with its XML/HTTP API enabled on port 9000**, with the
+company you want to test loaded. Sanity-check connectivity before syncing:
+```bash
+curl -s -X POST http://localhost:9000 \
+  -H "Content-Type: text/xml" \
+  -d '<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>List of Companies</REPORTNAME></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>'
+# should return an XML list of companies, not a connection error
+```
+
+### 1. Run a sync
+
+```bash
+python pipeline.py --company "Your Company Name" --full-sync
+```
+Watch the console + `logs/sync_*.log`. Exit code `0` = ok, `1` = reconciliation FAIL,
+`2` = extraction failure. **Exit 0 alone does NOT mean the data is correct** — see §3.
+
+### 2. Verify the data actually landed (`psql -d ledgermind`)
+
+```sql
+-- (a) Did the sync log succeed with no errors?
+SELECT entity_type, status, rows_fetched, rows_inserted, rows_updated,
+       rows_skipped, error_message, completed_at
+FROM sync_log ORDER BY started_at DESC LIMIT 10;
+
+-- (b) Which features did discovery detect? (drives what SHOULD be populated)
+SELECT * FROM company_feature_profiles;
+
+-- (c) Master row counts — should be > 0 for groups/ledgers at minimum
+SELECT 'groups' t, COUNT(*) FROM groups
+UNION ALL SELECT 'ledgers', COUNT(*) FROM ledgers
+UNION ALL SELECT 'stock_items', COUNT(*) FROM stock_items
+UNION ALL SELECT 'vouchers', COUNT(*) FROM vouchers
+UNION ALL SELECT 'voucher_ledger_entries', COUNT(*) FROM voucher_ledger_entries
+UNION ALL SELECT 'voucher_inventory_entries', COUNT(*) FROM voucher_inventory_entries;
+
+-- (d) Vouchers by type — sanity-check the mix (Sales/Purchase/Payment/Receipt/…)
+SELECT voucher_type, COUNT(*) FROM vouchers GROUP BY voucher_type ORDER BY 2 DESC;
+
+-- (e) FK resolution — every one of these MUST return 0
+SELECT COUNT(*) AS ledgers_without_group
+  FROM ledgers WHERE group_id IS NULL AND parent_name IS NOT NULL;
+SELECT COUNT(*) AS stockitems_without_group
+  FROM stock_items WHERE stock_group_id IS NULL AND parent_name IS NOT NULL;
+SELECT COUNT(*) AS ledger_entries_without_ledger
+  FROM voucher_ledger_entries WHERE ledger_id IS NULL;
+
+-- (f) Hierarchy matviews populated?
+SELECT COUNT(*) FROM mv_group_ancestors;
+SELECT COUNT(*) FROM mv_stock_group_ancestors;
+
+-- (g) raw_json preserved (nothing should be NULL)
+SELECT COUNT(*) FROM ledgers WHERE raw_json IS NULL;
+```
+
+### 3. Cross-check the NUMBERS against Tally (this is the real test)
+
+**Critical:** `reconciler.py` currently only checks Postgres-internal consistency — it
+does **not** compare against Tally (see Known gaps #1). So a green reconciliation is
+**not** proof of correctness. You must manually verify a handful of numbers against
+Tally's own screens/reports:
+
+- **Voucher count**: total vouchers in Postgres vs the same date range in Tally's Day Book.
+- **A ledger's closing balance**: pick 2–3 ledgers, compare `ledgers.closing_balance`
+  to the balance Tally shows for that ledger.
+- **Trial balance total**: Tally's Trial Balance grand total vs Postgres.
+- **One full voucher**: open a specific voucher in Tally, then
+  `SELECT raw_json FROM vouchers WHERE voucher_number = '...'` and confirm the ledger
+  entries + amounts + inventory lines all match, line for line.
+
+If these match, the extraction is faithful. If not, that's the bug to chase.
+
+### 4. Hammer the known-risky behaviours
+
+- **Idempotency** — run the same `--full-sync` a second time. Row counts must **not**
+  grow; `sync_log` should show updates/skips, not a fresh pile of inserts.
+- **ALTERID versioning** — change one voucher (or ledger) in Tally, re-sync, and
+  confirm the change appears in Postgres (and that *unchanged* rows were skipped).
+- **Company scoping** (only if Tally has >1 company) — sync a specific `--company` and
+  confirm the stored data belongs to *that* company, not whichever one is active in
+  Tally. This is Known gap #2 — treat a mismatch here as a real bug, not test error.
+- **Feature gating** — for a company with inventory OFF, confirm `stock_*` tables stay
+  empty and no errors are thrown.
+
+### 5. Debugging tips
+
+- **See the wire traffic**: logging is INFO by default; temporarily set `level=logging.DEBUG`
+  in `pipeline.py::setup_logging()` to log the actual XML payloads and responses.
+- **Empty results / parse errors**: usually a Tally-side issue — wrong company active,
+  API not enabled, or an unexpected XML shape. Inspect the raw response (DEBUG logs).
+- **FK not resolving (§2e ≠ 0)**: almost always a name mismatch between child
+  `parent_name` and parent `name` (trailing spaces, casing, renamed group). Query both
+  sides and compare the exact strings.
+- **Date parse warnings**: check `_parse_date` formats in `loaders/vouchers.py` against
+  what Tally actually sent (in `raw_json`).
+- Full-reset a company to re-test from scratch: `python pipeline.py --company "X" --force-full-sync`.
+
+### 6. Definition of done (before merging to `main`)
+
+- [ ] Full sync completes with exit code `0`.
+- [ ] All FK-orphan checks in §2e return `0`.
+- [ ] The manual Tally cross-checks in §3 match (voucher count, ≥2 ledger balances,
+      trial-balance total, one full voucher line-for-line).
+- [ ] Re-running the sync is idempotent (§4) and an ALTERID edit propagates.
+- [ ] Any bug found is either fixed, or written up (repro steps + which file) in the PR.
+
+### 7. Git workflow
+
+Work on a branch, not `main`:
+```bash
+git checkout -b testing/pipeline-verification
+# ... make fixes, commit with clear messages ...
+git push -u origin testing/pipeline-verification
+# open a PR into main; note what was tested and what was fixed
+```
+When you fix a Known gap above, update the "Known gaps / gotchas" section so it stays
+honest for the next person.
 </content>
 </invoke>
