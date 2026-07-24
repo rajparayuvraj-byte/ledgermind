@@ -1,0 +1,403 @@
+"""
+LedgerMind Pipeline — Interactive orchestrator.
+
+Chains: Connect → Select Company → Extract → Load → Reconcile
+
+Usage:
+    python pipeline.py                          # Interactive mode
+    python pipeline.py --company "Acme Corp"    # Skip company selection
+    python pipeline.py --masters-only           # Only sync masters
+    python pipeline.py --reconcile-only         # Only run checks
+    python pipeline.py --force-full-sync        # Force wipe + reload
+"""
+
+import argparse
+import logging
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+from config import settings
+from extractors import CompanyExtractor, DiscoveryExtractor, MastersExtractor, VouchersExtractor
+from loaders import MastersLoader, VouchersLoader
+from reconciler import Reconciler
+
+
+# ── Logging Setup ─────────────────────────────────────────────────────
+
+def setup_logging() -> None:
+    """Configure structured logging to console and file."""
+    log_dir = Path(__file__).parent / "logs"
+    log_dir.mkdir(exist_ok=True)
+
+    log_file = log_dir / f"sync_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(name)s | %(levelname)s | %(message)s",
+        handlers=[
+            logging.StreamHandler(sys.stdout),
+            logging.FileHandler(log_file),
+        ],
+    )
+
+
+logger = logging.getLogger("ledgermind.pipeline")
+
+
+# ── Interactive Helpers ───────────────────────────────────────────────
+
+def select_company(company_names: list[str]) -> str:
+    """Prompt user to select a company from the list."""
+    print()
+    print(f"✅ Connected! Found {len(company_names)} companies:")
+    print()
+    for i, name in enumerate(company_names, 1):
+        print(f"  {i}. {name}")
+    print()
+
+    while True:
+        try:
+            choice = input(f"Select company [1-{len(company_names)}]: ").strip()
+            idx = int(choice) - 1
+            if 0 <= idx < len(company_names):
+                return company_names[idx]
+        except (ValueError, EOFError):
+            pass
+        print(f"  Please enter a number between 1 and {len(company_names)}")
+
+
+def select_sync_mode() -> tuple[str, date | None, date | None]:
+    """
+    Prompt user for sync mode on first sync.
+
+    Returns:
+        (mode, start_date, end_date)
+        mode: "full" or "range"
+        start_date/end_date: Only set for "range" mode
+    """
+    print()
+    print("📅 How would you like to sync?")
+    print("  1. Full Sync (all available data)")
+    print("  2. Custom date range")
+    print()
+
+    while True:
+        try:
+            choice = input("Select [1-2]: ").strip()
+            if choice == "1":
+                return "full", None, None
+            elif choice == "2":
+                start = input("  Start date (YYYY-MM-DD): ").strip()
+                end = input("  End date   (YYYY-MM-DD): ").strip()
+                start_date = datetime.strptime(start, "%Y-%m-%d").date()
+                end_date = datetime.strptime(end, "%Y-%m-%d").date()
+                return "range", start_date, end_date
+        except (ValueError, EOFError):
+            pass
+        print("  Please enter 1 or 2")
+
+
+# ── Pipeline ──────────────────────────────────────────────────────────
+
+def run_pipeline(args: argparse.Namespace) -> int:
+    """
+    Main pipeline orchestrator.
+
+    Returns:
+        Exit code: 0 = success, 1 = reconciliation mismatch, 2 = extraction failure
+    """
+    setup_logging()
+
+    # Validate config
+    settings.validate()
+
+    print()
+    print("═" * 55)
+    print("  🧠 LedgerMind — Tally-to-PostgreSQL Sync Pipeline")
+    print("═" * 55)
+    print()
+    settings.print_summary()
+
+    # ── Connect to Tally ──────────────────────────────────────────
+    company_extractor = CompanyExtractor()
+    discovery_extractor = DiscoveryExtractor()
+    masters_extractor = MastersExtractor()
+    vouchers_extractor = VouchersExtractor()
+    masters_loader = MastersLoader()
+    vouchers_loader = VouchersLoader()
+
+    print()
+    print(f"🔗 Connecting to Tally at {settings.tally_url}...")
+
+    if not company_extractor.ping():
+        print(f"❌ Cannot reach Tally at {settings.tally_url}")
+        print("   Is Tally running with API server enabled?")
+        return 2
+
+    # ── Setup Database ────────────────────────────────────────────
+    masters_loader.connect()
+    vouchers_loader.connect()
+
+    schema_file = Path(__file__).parent / "sql" / "001_create_tables.sql"
+    if schema_file.exists():
+        masters_loader.run_sql_file(str(schema_file))
+        logger.info("Database schema initialized")
+
+    matview_file = Path(__file__).parent / "sql" / "003_materialized_views.sql"
+    if matview_file.exists():
+        masters_loader.run_sql_file(str(matview_file))
+        logger.info("Materialized views initialized")
+
+    # ── Reconcile Only Mode ───────────────────────────────────────
+    if args.reconcile_only:
+        if not args.company:
+            print("❌ --reconcile-only requires --company")
+            return 2
+
+        company = masters_loader.get_company(args.company)
+        if not company:
+            print(f"❌ Company '{args.company}' not found in database")
+            return 2
+
+        reconciler = Reconciler()
+        results = reconciler.run_all_checks(company["id"])
+        reconciler.close()
+
+        has_failure = any(r["status"] == "FAIL" for r in results.values())
+        return 1 if has_failure else 0
+
+    # ── Select Company ────────────────────────────────────────────
+    if args.company:
+        company_name = args.company
+        print(f"📋 Using company: {company_name}")
+    else:
+        company_names = company_extractor.fetch_company_names()
+        if not company_names:
+            print("❌ No companies found in Tally")
+            return 2
+        company_name = select_company(company_names)
+
+    print(f"\n📋 Selected: {company_name}")
+    company_id = masters_loader.get_or_create_company(company_name)
+
+    # ── Determine Sync Mode ───────────────────────────────────────
+    company_record = masters_loader.get_company(company_name)
+    is_first_sync = company_record["last_full_sync"] is None
+
+    if args.force_full_sync:
+        sync_mode = "full"
+        start_date = end_date = None
+        print("\n⚡ Force full sync requested")
+    elif is_first_sync:
+        print("\n🔍 Checking sync history...")
+        print("  → First sync for this company.")
+
+        if args.full_sync:
+            sync_mode = "full"
+            start_date = end_date = None
+        else:
+            sync_mode, start_date, end_date = select_sync_mode()
+    else:
+        # Incremental sync
+        sync_mode = "incremental"
+        start_date = end_date = None
+        print(f"\n🔍 Last sync: {company_record['last_full_sync']}")
+        print("  → Running incremental sync (ALTERID-based)...")
+
+    print(f"\n⚙️  Chunk interval: {settings.chunk_interval} (from .env)")
+
+    # ── Discovery Phase ───────────────────────────────────────────
+    # Query Tally F11 features to determine which entities to sync
+    print("\n🔎 Running feature discovery...")
+    features = discovery_extractor.discover_features(company_name)
+    masters_loader.save_feature_profile(company_id, features)
+    print("  ✅ Feature profile saved")
+
+    active_features = [
+        name for name, label in [
+            ("is_inventory_active", "Inventory"),
+            ("is_multi_godown_active", "Multi-Godown"),
+            ("is_batches_active", "Batches"),
+            ("is_cost_centres_active", "Cost Centres"),
+        ] if features.get(name, False)
+    ]
+    if active_features:
+        print(f"  Active: {', '.join(active_features)}")
+    else:
+        print("  Basic accounting mode (no inventory features)")
+
+    # ── Extract & Load Masters ────────────────────────────────────
+    print("\n🚀 Starting sync...")
+
+    # Always sync masters (they're small and fast)
+    master_log_id = masters_loader.log_sync_start(
+        company_id, sync_mode, "masters"
+    )
+
+    try:
+        masters_data = masters_extractor.fetch_all_masters(features)
+        master_stats = masters_loader.load_all_masters(
+            company_id, masters_data, features
+        )
+
+        total_masters = sum(
+            s.get("inserted", 0) + s.get("updated", 0)
+            for s in master_stats.values()
+        )
+        max_alterid = max(
+            (
+                max(
+                    (
+                        int(r.get("ALTERID", r.get("alterid", 0)) or 0)
+                        for r in records
+                    ),
+                    default=0,
+                )
+                for records in masters_data.values()
+            ),
+            default=0,
+        )
+
+        masters_loader.log_sync_complete(
+            master_log_id,
+            rows_fetched=sum(len(v) for v in masters_data.values()),
+            rows_inserted=sum(s.get("inserted", 0) for s in master_stats.values()),
+            rows_updated=sum(s.get("updated", 0) for s in master_stats.values()),
+            rows_skipped=sum(s.get("skipped", 0) for s in master_stats.values()),
+            max_alterid=max_alterid,
+            status="success",
+        )
+        print(f"  ✅ Masters loaded ({total_masters} records, FK resolution done)")
+
+    except Exception as e:
+        logger.error(f"Master extraction/load failed: {e}")
+        masters_loader.log_sync_complete(
+            master_log_id, status="failed", error_message=str(e)
+        )
+        print(f"  ❌ Masters failed: {e}")
+        return 2
+
+    # ── Extract & Load Vouchers ───────────────────────────────────
+    if not args.masters_only:
+        voucher_log_id = vouchers_loader.log_sync_start(
+            company_id, sync_mode, "vouchers"
+        )
+
+        try:
+            if sync_mode == "full" or sync_mode == "incremental":
+                # For full sync: use a very wide date range
+                # For incremental: we still fetch all dates but AlterID guard handles dedup
+                if start_date and end_date:
+                    v_start, v_end = start_date, end_date
+                else:
+                    # Default: current financial year (April to March)
+                    today = date.today()
+                    if today.month >= 4:
+                        v_start = date(today.year, 4, 1)
+                        v_end = date(today.year + 1, 3, 31)
+                    else:
+                        v_start = date(today.year - 1, 4, 1)
+                        v_end = date(today.year, 3, 31)
+
+                print(f"  📅 Voucher range: {v_start} → {v_end}")
+                vouchers_data = vouchers_extractor.fetch_vouchers(v_start, v_end)
+
+            elif sync_mode == "range":
+                vouchers_data = vouchers_extractor.fetch_vouchers(
+                    start_date, end_date
+                )
+            else:
+                vouchers_data = []
+
+            voucher_stats = vouchers_loader.load_vouchers(
+                company_id, vouchers_data, features
+            )
+
+            vouchers_loader.log_sync_complete(
+                voucher_log_id,
+                rows_fetched=len(vouchers_data),
+                rows_inserted=voucher_stats.get("inserted", 0),
+                rows_updated=voucher_stats.get("updated", 0),
+                rows_skipped=voucher_stats.get("skipped", 0),
+                status="success",
+            )
+            print(
+                f"  ✅ Vouchers loaded ({voucher_stats.get('inserted', 0) + voucher_stats.get('updated', 0)} records, "
+                f"{voucher_stats.get('ledger_entries', 0)} ledger entries, "
+                f"{voucher_stats.get('inventory_entries', 0)} inventory entries)"
+            )
+
+        except Exception as e:
+            logger.error(f"Voucher extraction/load failed: {e}")
+            vouchers_loader.log_sync_complete(
+                voucher_log_id, status="failed", error_message=str(e)
+            )
+            print(f"  ❌ Vouchers failed: {e}")
+            return 2
+
+    # ── Update Company Sync Status ────────────────────────────────
+    masters_loader.update_company_sync(company_id)
+
+    # ── Reconciliation ────────────────────────────────────────────
+    print("\n🔍 Running reconciliation...")
+    reconciler = Reconciler()
+    results = reconciler.run_all_checks(company_id)
+    reconciler.close()
+
+    has_failure = any(r["status"] == "FAIL" for r in results.values())
+
+    # ── Final Summary ─────────────────────────────────────────────
+    print()
+    if has_failure:
+        print("⚠️  Sync complete with reconciliation warnings.")
+        exit_code = 1
+    else:
+        print("✅ Sync complete! All checks passed.")
+        exit_code = 0
+
+    # Cleanup
+    masters_loader.close()
+    vouchers_loader.close()
+
+    return exit_code
+
+
+# ── CLI ───────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="LedgerMind — Tally-to-PostgreSQL Sync Pipeline"
+    )
+    parser.add_argument(
+        "--company",
+        type=str,
+        help="Company name (skip interactive selection)",
+    )
+    parser.add_argument(
+        "--masters-only",
+        action="store_true",
+        help="Only sync master data (skip vouchers)",
+    )
+    parser.add_argument(
+        "--reconcile-only",
+        action="store_true",
+        help="Only run reconciliation checks (no extraction)",
+    )
+    parser.add_argument(
+        "--full-sync",
+        action="store_true",
+        help="Do a full sync (all data, no date range prompt)",
+    )
+    parser.add_argument(
+        "--force-full-sync",
+        action="store_true",
+        help="Force a full wipe + reload (disaster recovery)",
+    )
+
+    args = parser.parse_args()
+    sys.exit(run_pipeline(args))
+
+
+if __name__ == "__main__":
+    main()

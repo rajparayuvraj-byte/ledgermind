@@ -1,0 +1,177 @@
+TallyPrime API Explorer — Pure JSON Schema Blueprint
+A completely decoupled JSON REST/Payload manual excluding all XML alternatives, designed exclusively for modern web integration suites.
+Educational Insight: Standardizing on an all-JSON architectural standard eliminates serialization translation overhead. — Why this matters: Tally natively communicates via an internal XML-based collection model. When forcing JSON payloads via the Tally API Connector, you bypass complex XML schemas and can treat Tally items like a typical modern Document/NoSQL collection framework, accelerating frontend integration speeds.
+Accounting Masters
+Ledger
+Create a Ledger
+Endpoint Schema Action: Header context routes to native 'Ledger' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Ledger" },  "body": {    "NAME": "Acmecorp Logistics Ltd",    "PARENT": "Sundry Debtors",    "OPENINGBALANCE": 0,    "COUNTRYNAME": "India",    "LEDGERSTATE": "Karnataka"  }}
+Alter a Ledger
+Endpoint Schema Action: Header context routes to native 'Ledger' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "Ledger" },  "body": {    "NAME": "Acmecorp Logistics Ltd",    "NEWNAME": "Acmecorp Supply Chain Solutions Solutions Ltd",    "PARENT": "Sundry Debtors"  }}
+Delete a Ledger
+Endpoint Schema Action: Header context routes to native 'Ledger' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "Ledger" },  "body": {    "NAME": "Acmecorp Logistics Ltd"  }}
+Pull a Ledger
+Endpoint Schema Action: Header context routes to native 'Ledger' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH", "entity": "Ledger" },  "body": {    "NAME": "Acmecorp Logistics Ltd",    "FETCH_FIELDS": ["NAME", "PARENT", "OPENINGBALANCE", "CLOSINGBALANCE"]  }}
+Pull All Ledgers
+Endpoint Schema Action: Header context routes to native 'Ledger' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Ledger" },  "body": {    "LIST_FILTERS": {}  }}
+Pull Ledgers of Group
+Endpoint Schema Action: Header context routes to native 'Ledger' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Ledger" },  "body": {    "LIST_FILTERS": { "PARENT": "Sundry Debtors" }  }}
+Group
+Create a Group
+Endpoint Schema Action: Header context routes to native 'Group' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Group" },  "body": {    "NAME": "Regional Distribution Centers",    "PARENT": "Current Assets"  }}
+Alter a Group
+Endpoint Schema Action: Header context routes to native 'Group' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "Group" },  "body": {    "NAME": "Regional Distribution Centers",    "NEWNAME": "Zonal Distribution Units"  }}
+Delete a Group
+Endpoint Schema Action: Header context routes to native 'Group' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "Group" },  "body": {    "NAME": "Regional Distribution Centers"  }}
+Pull a Group
+Endpoint Schema Action: Header context routes to native 'Group' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH", "entity": "Group" },  "body": { "NAME": "Zonal Distribution Units" }}
+Pull All Groups
+Endpoint Schema Action: Header context routes to native 'Group' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Group" },  "body": {}}
+Pull Groups of Group
+Endpoint Schema Action: Header context routes to native 'Group' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Group" },  "body": { "LIST_FILTERS": { "PARENT": "Current Assets" } }}
+Inventory Masters
+Stock Item
+Create a Stock Item
+Endpoint Schema Action: Header context routes to native 'StockItem' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "StockItem" },  "body": {    "NAME": "Enterprise Router v4",    "PARENT": "Networking Equipment",    "BASEUNITS": "Nos",    "OPENINGBALANCE": 10,    "OPENINGRATE": 15000  }}
+Alter a Stock Item
+Endpoint Schema Action: Header context routes to native 'StockItem' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "StockItem" },  "body": {    "NAME": "Enterprise Router v4",    "OPENINGRATE": 14500  }}
+Delete a Stock Item
+Endpoint Schema Action: Header context routes to native 'StockItem' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "StockItem" },  "body": { "NAME": "Enterprise Router v4" }}
+Pull a Stock Item
+Endpoint Schema Action: Header context routes to native 'StockItem' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH", "entity": "StockItem" },  "body": { "NAME": "Enterprise Router v4" }}
+Pull All Stock Item
+Endpoint Schema Action: Header context routes to native 'StockItem' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "StockItem" },  "body": {}}
+Pull Stock Items of Stock Group
+Endpoint Schema Action: Header context routes to native 'StockItem' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "StockItem" },  "body": { "LIST_FILTERS": { "PARENT": "Networking Equipment" } }}
+Stock Group
+Create a Stock Group
+Endpoint Schema Action: Header context routes to native 'StockGroup' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "StockGroup" },  "body": { "NAME": "Networking Equipment", "PARENT": "Primary" }}
+Alter a Stock Group
+Endpoint Schema Action: Header context routes to native 'StockGroup' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "StockGroup" },  "body": { "NAME": "Networking Equipment", "NEWNAME": "Core Hardware" }}
+Delete a Stock Group
+Endpoint Schema Action: Header context routes to native 'StockGroup' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "StockGroup" },  "body": { "NAME": "Core Hardware" }}
+Pull a Stock Group
+Endpoint Schema Action: Header context routes to native 'StockGroup' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH", "entity": "StockGroup" },  "body": { "NAME": "Core Hardware" }}
+Pull All Stock Groups
+Endpoint Schema Action: Header context routes to native 'StockGroup' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "StockGroup" },  "body": {}}
+Pull Stock Group With Zero Balance
+Endpoint Schema Action: Header context routes to native 'StockGroup' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "StockGroup" },  "body": { "LIST_FILTERS": { "INCLUDE_ZERO_BALANCE": true } }}
+Units
+Create a Simple Unit
+Endpoint Schema Action: Header context routes to native 'Units' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Unit" },  "body": { "NAME": "Nos", "FORMALNAME": "Numbers", "DECIMALPLACES": 0 }}
+Create a Compound Unit
+Endpoint Schema Action: Header context routes to native 'Units' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Unit" },  "body": { "IS_COMPOUND": true, "FIRST_UNIT": "Box", "CONVERSION": 12, "SECOND_UNIT": "Nos" }}
+Alter a Unit
+Endpoint Schema Action: Header context routes to native 'Units' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "Unit" },  "body": { "NAME": "Nos", "DECIMALPLACES": 2 }}
+Delete a Unit
+Endpoint Schema Action: Header context routes to native 'Units' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "Unit" },  "body": { "NAME": "Nos" }}
+Pull a Unit
+Endpoint Schema Action: Header context routes to native 'Units' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH", "entity": "Unit" },  "body": { "NAME": "Nos" }}
+Pull all Units
+Endpoint Schema Action: Header context routes to native 'Units' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Unit" },  "body": {}}
+Transactions (Accounting Vouchers)
+Payment
+Create a Payment with Banking Details
+Endpoint Schema Action: Header context routes to native 'Payment' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Payment",    "DATE": "20260401",    "PARTYLEDGERNAME": "HDFC Bank Account",    "ALLLEDGERENTRIES_LIST": [      { "LEDGERNAME": "Vendor Blue Star Ltd", "AMOUNT": 25000 },      { "LEDGERNAME": "HDFC Bank Account", "AMOUNT": -25000, "BANKERSDETAILS_LIST": [{ "TRANSACTIONTYPE": "Inter Bank Transfer", "AMOUNT": 25000 }] }    ]  }}
+Create a Payment with Cash
+Endpoint Schema Action: Header context routes to native 'Payment' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Payment",    "DATE": "20260401",    "PARTYLEDGERNAME": "Cash",    "ALLLEDGERENTRIES_LIST": [      { "LEDGERNAME": "Office Stationery Expenses", "AMOUNT": 1200 },      { "LEDGERNAME": "Cash", "AMOUNT": -1200 }    ]  }}
+Alter a Payment
+Endpoint Schema Action: Header context routes to native 'Payment' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "PAY-0012", "VOUCHERTYPENAME": "Payment", "DATE": "20260402" }}
+Delete a Payment
+Endpoint Schema Action: Header context routes to native 'Payment' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "PAY-0012", "VOUCHERTYPENAME": "Payment" }}
+Pull all Payment vouchers
+Endpoint Schema Action: Header context routes to native 'Payment' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Payment" } }}
+Pull all Payment vouchers for a period
+Endpoint Schema Action: Header context routes to native 'Payment' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Payment", "START_DATE": "20260401", "END_DATE": "20260430" } }}
+Receipt
+Create a Receipt with Banking Details
+Endpoint Schema Action: Header context routes to native 'Receipt' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Receipt",    "DATE": "20260401",    "PARTYLEDGERNAME": "ICICI Bank Account",    "ALLLEDGERENTRIES_LIST": [      { "LEDGERNAME": "Client DevCorp Solutions", "AMOUNT": -45000 },      { "LEDGERNAME": "ICICI Bank Account", "AMOUNT": 45000 }    ]  }}
+Create a Receipt with Cash Details
+Endpoint Schema Action: Header context routes to native 'Receipt' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Receipt",    "DATE": "20260401",    "PARTYLEDGERNAME": "Cash",    "ALLLEDGERENTRIES_LIST": [      { "LEDGERNAME": "Miscellaneous Income", "AMOUNT": -3500 },      { "LEDGERNAME": "Cash", "AMOUNT": 3500 }    ]  }}
+Alter a Receipt
+Endpoint Schema Action: Header context routes to native 'Receipt' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "REC-0041", "VOUCHERTYPENAME": "Receipt", "DATE": "20260402" }}
+Delete a Receipt
+Endpoint Schema Action: Header context routes to native 'Receipt' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "REC-0041", "VOUCHERTYPENAME": "Receipt" }}
+Pull all Receipt vouchers
+Endpoint Schema Action: Header context routes to native 'Receipt' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Receipt" } }}
+Pull all Receipt vouchers for a period
+Endpoint Schema Action: Header context routes to native 'Receipt' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Receipt", "START_DATE": "20260401", "END_DATE": "20260430" } }}
+Sales
+Create Sales with Item
+Endpoint Schema Action: Header context routes to native 'Sales' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Sales",    "DATE": "20260401",    "PARTYLEDGERNAME": "Alpha Distributors",    "ALLINVENTORYENTRIES_LIST": [{      "STOCKITEMNAME": "Enterprise Router v4",      "RATE": 18000,      "ACTUALQTY": "5 Nos",      "BILLEDQTY": "5 Nos",      "AMOUNT": -90000    }]  }}
+Create Sales with GST
+Endpoint Schema Action: Header context routes to native 'Sales' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Sales",    "DATE": "20260401",    "PARTYLEDGERNAME": "Alpha Distributors",    "ALLINVENTORYENTRIES_LIST": [{      "STOCKITEMNAME": "Enterprise Router v4",      "RATE": 18000,      "BILLEDQTY": "1 Nos",      "AMOUNT": -18000    }],    "ALLLEDGERENTRIES_LIST": [      { "LEDGERNAME": "CGST @ 9%", "AMOUNT": -1620 },      { "LEDGERNAME": "SGST @ 9%", "AMOUNT": -1620 }    ]  }}
+Alter a Sales
+Endpoint Schema Action: Header context routes to native 'Sales' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "SAL-0591", "VOUCHERTYPENAME": "Sales", "REFERENCE": "PO-99123" }}
+Delete a Sales
+Endpoint Schema Action: Header context routes to native 'Sales' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "SAL-0591", "VOUCHERTYPENAME": "Sales" }}
+Pull all Sales vouchers
+Endpoint Schema Action: Header context routes to native 'Sales' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Sales" } }}
+Pull all Sales vouchers for a period
+Endpoint Schema Action: Header context routes to native 'Sales' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Sales", "START_DATE": "20260401", "END_DATE": "20260430" } }}
+Purchase
+Create Purchase with Item
+Endpoint Schema Action: Header context routes to native 'Purchase' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Purchase",    "DATE": "20260401",    "PARTYLEDGERNAME": "Global Systems Wholesalers",    "ALLINVENTORYENTRIES_LIST": [{      "STOCKITEMNAME": "Enterprise Router v4",      "RATE": 14000,      "BILLEDQTY": "10 Nos",      "AMOUNT": 140000    }]  }}
+Create Purchase with GST
+Endpoint Schema Action: Header context routes to native 'Purchase' parsing engines with modern dynamic attributes.
+{  "header": { "action": "CREATE", "entity": "Voucher" },  "body": {    "VOUCHERTYPENAME": "Purchase",    "DATE": "20260401",    "PARTYLEDGERNAME": "Global Systems Wholesalers",    "ALLINVENTORYENTRIES_LIST": [{      "STOCKITEMNAME": "Enterprise Router v4",      "RATE": 14000,      "BILLEDQTY": "10 Nos",      "AMOUNT": 140000    }],    "ALLLEDGERENTRIES_LIST": [      { "LEDGERNAME": "Input CGST @ 9%", "AMOUNT": 12600 },      { "LEDGERNAME": "Input SGST @ 9%", "AMOUNT": 12600 }    ]  }}
+Alter a Purchase
+Endpoint Schema Action: Header context routes to native 'Purchase' parsing engines with modern dynamic attributes.
+{  "header": { "action": "ALTER", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "PUR-0211", "VOUCHERTYPENAME": "Purchase", "NARRATION": "Updated transit terms" }}
+Delete a Purchase
+Endpoint Schema Action: Header context routes to native 'Purchase' parsing engines with modern dynamic attributes.
+{  "header": { "action": "DELETE", "entity": "Voucher" },  "body": { "VOUCHERNUMBER": "PUR-0211", "VOUCHERTYPENAME": "Purchase" }}
+Pull all Purchase vouchers
+Endpoint Schema Action: Header context routes to native 'Purchase' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Purchase" } }}
+Pull all Purchase vouchers for a period
+Endpoint Schema Action: Header context routes to native 'Purchase' parsing engines with modern dynamic attributes.
+{  "header": { "action": "FETCH_ALL", "entity": "Voucher" },  "body": { "LIST_FILTERS": { "VOUCHERTYPENAME": "Purchase", "START_DATE": "20260401", "END_DATE": "20260430" } }}
