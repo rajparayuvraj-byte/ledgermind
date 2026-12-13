@@ -179,6 +179,9 @@ def run_pipeline(args: argparse.Namespace) -> int:
         company_name = select_company(company_names)
 
     print(f"\n📋 Selected: {company_name}")
+    # Pin every extraction request to the selected company
+    masters_extractor.company_name = company_name
+    vouchers_extractor.company_name = company_name
     company_id = masters_loader.get_or_create_company(company_name)
 
     # ── Determine Sync Mode ───────────────────────────────────────
