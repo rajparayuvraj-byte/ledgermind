@@ -41,3 +41,23 @@ jobs:
           TEST_DB_USER: postgres
           TEST_DB_PASSWORD: postgres
         run: pytest --cov=extractors --cov=loaders --cov=pipeline --cov=reconciler --cov-report=term-missing
+
+  demo:
+    # Proves the one-command demo works: docker compose → mock Tally → pipeline → Postgres
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run pipeline against mock Tally
+        run: docker compose up --build --abort-on-container-exit --exit-code-from pipeline pipeline
+        env:
+          VOUCHERS: "2000"
+      - name: Check rows landed
+        run: |
+          docker compose up -d postgres
+          docker compose exec -T postgres psql -U postgres -d ledgermind -v ON_ERROR_STOP=1 -c "
+            SELECT voucher_type, COUNT(*) FROM vouchers GROUP BY 1 ORDER BY 2 DESC;
+            DO \$\$ BEGIN
+              IF (SELECT COUNT(*) FROM vouchers) <> 2000 THEN RAISE EXCEPTION 'expected 2000 vouchers'; END IF;
+            END \$\$;"
+      - if: always()
+        run: docker compose down -v
