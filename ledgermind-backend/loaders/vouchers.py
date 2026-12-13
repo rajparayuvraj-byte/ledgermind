@@ -239,12 +239,7 @@ class VouchersLoader(BaseLoader):
 
                 # Explode cost centre allocations if feature is active
                 if le_id and features.get("is_cost_centres_active", False):
-                    cc_allocs = entry.get(
-                        "COSTCENTREALLOCATIONS_LIST",
-                        entry.get("COSTCENTREALLOCATIONS.LIST", [])
-                    )
-                    if not isinstance(cc_allocs, list):
-                        cc_allocs = [cc_allocs] if cc_allocs else []
+                    cc_allocs = self._cost_centre_allocations(entry)
 
                     for alloc in cc_allocs:
                         cc_name = alloc.get("NAME", alloc.get("name", ""))
@@ -359,7 +354,7 @@ class VouchersLoader(BaseLoader):
                 WHERE v.party_ledger_name = l.name
                   AND v.company_id = l.company_id
                   AND v.company_id = %s
-                  AND v.party_ledger_id IS NULL
+                  AND v.party_ledger_id IS DISTINCT FROM l.id
                   AND v.party_ledger_name IS NOT NULL
                 """,
                 (company_id,),
@@ -376,7 +371,7 @@ class VouchersLoader(BaseLoader):
                   AND vle.ledger_name = l.name
                   AND v.company_id = l.company_id
                   AND v.company_id = %s
-                  AND vle.ledger_id IS NULL
+                  AND vle.ledger_id IS DISTINCT FROM l.id
                 """,
                 (company_id,),
             )
@@ -394,7 +389,7 @@ class VouchersLoader(BaseLoader):
                   AND vie.stock_item_name = si.name
                   AND v.company_id = si.company_id
                   AND v.company_id = %s
-                  AND vie.stock_item_id IS NULL
+                  AND vie.stock_item_id IS DISTINCT FROM si.id
                 """,
                 (company_id,),
             )
@@ -414,7 +409,7 @@ class VouchersLoader(BaseLoader):
                       AND ga.godown_name = g.name
                       AND v.company_id = g.company_id
                       AND v.company_id = %s
-                      AND ga.godown_id IS NULL
+                      AND ga.godown_id IS DISTINCT FROM g.id
                     """,
                     (company_id,),
                 )
@@ -434,7 +429,7 @@ class VouchersLoader(BaseLoader):
                       AND cca.cost_centre_name = cc.name
                       AND v.company_id = cc.company_id
                       AND v.company_id = %s
-                      AND cca.cost_centre_id IS NULL
+                      AND cca.cost_centre_id IS DISTINCT FROM cc.id
                     """,
                     (company_id,),
                 )
@@ -445,6 +440,26 @@ class VouchersLoader(BaseLoader):
         logger.info("  ✅ Voucher FK resolution complete")
 
     # ── Utilities ─────────────────────────────────────────────────────
+
+    @staticmethod
+    def _as_list(value: Any) -> list:
+        if isinstance(value, list):
+            return value
+        return [value] if isinstance(value, dict) else []
+
+    @classmethod
+    def _cost_centre_allocations(cls, entry: dict) -> list[dict]:
+        """
+        Collect cost centre allocations for a ledger entry.
+
+        Tally nests them under a cost category:
+            ALLLEDGERENTRIES.LIST → CATEGORYALLOCATIONS.LIST → COSTCENTREALLOCATIONS.LIST
+        Older exports may place them directly on the entry; accept both.
+        """
+        allocs = cls._as_list(entry.get("COSTCENTREALLOCATIONS.LIST"))
+        for category in cls._as_list(entry.get("CATEGORYALLOCATIONS.LIST")):
+            allocs += cls._as_list(category.get("COSTCENTREALLOCATIONS.LIST"))
+        return allocs
 
     @staticmethod
     def _parse_date(date_str: str) -> date | None:

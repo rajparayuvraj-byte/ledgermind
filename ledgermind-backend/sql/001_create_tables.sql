@@ -165,7 +165,8 @@ CREATE TABLE IF NOT EXISTS voucher_ledger_entries (
     ledger_name     TEXT NOT NULL,
     ledger_id       INT REFERENCES ledgers(id),
     amount          NUMERIC(18,2) NOT NULL,
-    is_debit        BOOLEAN GENERATED ALWAYS AS (amount > 0) STORED,
+    -- Tally XML exports debits as negative amounts (ISDEEMEDPOSITIVE=Yes)
+    is_debit        BOOLEAN GENERATED ALWAYS AS (amount < 0) STORED,
     raw_json        JSONB
 );
 

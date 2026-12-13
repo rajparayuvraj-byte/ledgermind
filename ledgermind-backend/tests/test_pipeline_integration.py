@@ -214,3 +214,42 @@ def test_accounting_only_company_leaves_inventory_tables_empty(db, tally, sync):
     for t in ("stock_items", "units", "voucher_inventory_entries", "godown_allocations",
               "cost_centre_allocations"):
         assert counts[t] == 0, t
+
+
+def test_stock_group_closure_view(db, tally, sync, company):
+    tally(company)
+    sync(company.name)
+    db.execute("""SELECT si.name FROM stock_items si
+                  JOIN mv_stock_group_ancestors a ON a.stock_group_id = si.stock_group_id
+                  WHERE a.ancestor_name = 'Raw Materials' ORDER BY 1""")
+    assert [r[0] for r in db.fetchall()] == ["Copper Wire", "Cotton Fabric", "Steel Rod 12mm"]
+
+
+def test_closure_view_depths(db, tally, sync, company):
+    tally(company)
+    sync(company.name)
+    db.execute("""SELECT ancestor_name, depth FROM mv_group_ancestors
+                  WHERE group_name = 'North Region Debtors' ORDER BY depth""")
+    assert db.fetchall() == [("North Region Debtors", 0), ("Sundry Debtors", 1), ("Current Assets", 2)]
+
+
+def test_voucher_party_change_relinks_party_ledger(db, tally, sync, company):
+    tally(company)
+    sync(company.name)
+    v = next(x for x in company.vouchers if x["type"] == "Receipt")
+    old = v["party"]
+    new = next(c for c in ("Sharma Traders", "Mehta Exports") if c != old)
+    entries = [dict(e, ledger=new if e["ledger"] == old else e["ledger"]) for e in v["ledger_entries"]]
+    company.touch(v, party=new, ledger_entries=entries)
+    sync(company.name)
+    linked = scalar(db, """SELECT l.name FROM vouchers v JOIN ledgers l ON l.id = v.party_ledger_id
+                           WHERE v.tally_guid = %s""", v["guid"])
+    assert linked == new
+
+
+def test_company_name_is_xml_escaped_in_requests(db, tally, sync):
+    c = build_company("Gupta & Sons Pvt Ltd", n_vouchers=5, fy_start=current_fy_start(), seed=5,
+                      inventory=False, cost_centres=False)
+    tally(c)
+    assert sync(c.name) == 0
+    assert scalar(db, "SELECT COUNT(*) FROM vouchers") == 5

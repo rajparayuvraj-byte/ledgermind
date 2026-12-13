@@ -212,11 +212,20 @@ class BaseLoader:
             return default
 
     @staticmethod
+    def clean_name(value: Any) -> str | None:
+        """Normalise a name reference: Tally sends blank PARENT for primary groups."""
+        if value is None:
+            return None
+        value = str(value).strip()
+        return value or None
+
+    @staticmethod
     def safe_numeric(value: Any, default: float = 0.0) -> float:
         """Safely convert a value to float."""
         try:
             if isinstance(value, str):
-                value = value.replace(",", "").strip()
+                # Tally formats: "1,180.00", " -500.00 ", rates as "120.00/Nos"
+                value = value.replace(",", "").split("/", 1)[0].strip()
             return float(value) if value is not None else default
         except (ValueError, TypeError):
             return default

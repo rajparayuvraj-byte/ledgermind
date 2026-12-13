@@ -52,7 +52,8 @@ WITH RECURSIVE ancestors AS (
         g.name AS ancestor_name,
         a.depth + 1 AS depth
     FROM ancestors a
-    JOIN groups g ON a.ancestor_id = g.parent_id
+    JOIN groups cur ON cur.id = a.ancestor_id
+    JOIN groups g   ON g.id = cur.parent_id
     -- Safety: avoid infinite loops from bad data
     WHERE a.depth < 20
 )
@@ -113,7 +114,8 @@ WITH RECURSIVE ancestors AS (
         sg.name AS ancestor_name,
         a.depth + 1 AS depth
     FROM ancestors a
-    JOIN stock_groups sg ON a.ancestor_id = sg.parent_id
+    JOIN stock_groups cur ON cur.id = a.ancestor_id
+    JOIN stock_groups sg  ON sg.id = cur.parent_id
     WHERE a.depth < 20
 )
 SELECT
