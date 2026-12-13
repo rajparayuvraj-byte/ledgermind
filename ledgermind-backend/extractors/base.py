@@ -35,6 +35,9 @@ class TallyExtractor:
         # Target company for every request (SVCURRENTCOMPANY). Without it Tally
         # answers from whichever company happens to be active in its UI.
         self.company_name = company_name
+        # Incremental sync: when set, collection requests only return objects
+        # whose ALTERID is greater than this (Tally bumps ALTERID on every edit).
+        self.min_alterid: int | None = None
         self.url = settings.tally_url
         self.timeout = settings.request_timeout
         self.max_retries = settings.max_retries
@@ -281,6 +284,10 @@ class TallyExtractor:
             company_name: Target company name (for SVCURRENTCOMPANY).
         """
         company_name = company_name or self.company_name
+
+        if self.min_alterid is not None and entity_type != "Company":
+            filters = dict(filters or {})
+            filters["IncrementalAlterIdFilter"] = f"$AlterID > {int(self.min_alterid)}"
 
         # Static variables
         static_vars = "        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>\n"

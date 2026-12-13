@@ -12,10 +12,10 @@ splits. The pipeline **flattens that XML into 16 normalised PostgreSQL tables**
 with real foreign keys, so the data can be queried with plain SQL.
 
 - **Nested XML → relational.** Every `*.LIST` level becomes its own table, linked by foreign keys.
-- **Incremental and idempotent.** Rows are upserted on Tally's `GUID` and only overwritten when Tally's `ALTERID` increases. Re-running a sync changes nothing.
+- **Truly incremental and idempotent.** After the first sync, Tally is asked only for objects whose `ALTERID` is above the last successful sync. Deletions are found by comparing GUID sets. Re-running a sync changes nothing.
 - **Hierarchies flattened.** Recursive group trees become closure tables (materialized views), so a question like "all ledgers under Sundry Debtors" is a single join.
 - **Feature-aware.** The pipeline reads the company's settings and skips inventory, godown and cost-centre work when those features are off in Tally.
-- **Tested without Tally.** A mock Tally server speaks the same XML protocol. 62 tests and the CI run against it, so no Tally licence is needed.
+- **Tested without Tally.** A mock Tally server speaks the same XML protocol. 74 tests and the CI run against it, so no Tally licence is needed.
 
 ---
 
@@ -39,7 +39,7 @@ flowchart LR
 | Flatten | `extractors/base.py::_xml_to_dict` | Turns repeated tags and `.LIST` tags into lists, unwraps `TYPE="…"` metadata, and keeps meaningful attributes |
 | Load | `loaders/` | Batched `INSERT … ON CONFLICT … WHERE alterid >` upserts. Edited vouchers have their line items replaced; the raw JSON is kept on every row |
 | Link | `loaders/*::_resolve_*_fks` | Tally refers to parents by **name**, so set-based UPDATEs turn names into integer foreign keys, and re-link them when something moves |
-| Verify | `reconciler.py` | Checks row counts, that the trial balance nets to zero, and that no foreign keys are orphaned |
+| Verify | `reconciler.py` | Checks **against live Tally**: the voucher GUID sets match exactly, and every ledger's Tally closing balance equals its opening balance plus the synced lines, to the paisa. Also checks row counts, that the trial balance nets to zero, and that no foreign keys are orphaned |
 
 ## From nested XML to rows: a worked example
 
@@ -134,6 +134,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 TEST_DB_HOST=localhost TEST_DB_PASSWORD=postgres pytest      # needs a Postgres; unit tests run without one
 ```
 
+- **Incremental tests** (`tests/test_incremental_sync.py`) cover the second run fetching only edited and new vouchers, the watermark never moving backwards, a failed chunk not advancing it, deletions in Tally removed in both modes, closing balances following voucher edits, and the reconciler catching a missing voucher, a tampered amount, and a missing ledger.
 - **Unit tests** cover XML flattening, Tally number, date and boolean formats, and month and year boundaries when chunking.
 - **End-to-end tests** run the real CLI entry point against [`mock_tally/`](ledgermind-backend/mock_tally/), an HTTP server that imitates Tally's XML quirks: `TYPE` attributes, padded numbers, `NAME` attributes, `&amp;`, two-level cost-centre nesting, and `rate/unit` strings. They assert:
   - every nested element lands as a row, and every amount matches to the paisa;
@@ -181,11 +182,31 @@ latency per request and 5,000 vouchers:
 | daily | 374 | 42.1 s |
 | monthly | 21 | **4.8 s** |
 
+## Incremental sync
+
+| run | what is requested from Tally |
+|---|---|
+| first sync / `--force-full-sync` | everything, chunked by month (`--force-full-sync` wipes the company's local rows first) |
+| later runs | masters and vouchers with `$AlterID > watermark` (a TDL filter, one request), a GUID-only voucher list to detect deletions, and ledger closing balances |
+
+The watermark is the highest `ALTERID` recorded by the last **successful** run
+in `sync_log`. If any chunk fails, the run fails and the watermark stays put, so
+nothing is skipped on the next run. Ledger closing balances are always
+refreshed, because editing a voucher moves a balance without bumping the
+ledger's `ALTERID`.
+
+Measured with 100 ms of Tally latency and 50 vouchers edited between runs:
+
+| vouchers | full sync | incremental sync |
+|---:|---:|---:|
+| 5,000 | 5.6 s | **1.7 s** |
+| 20,000 | 15.7 s | **2.3 s** (6.9x faster) |
+
 ## Limitations and next steps
 
-- The reconciler checks consistency inside PostgreSQL only. Comparing against Tally's own Trial Balance report is next.
-- "Incremental" sync still re-fetches the financial year and skips unchanged rows using `ALTERID`. True `ALTERID`-filtered extraction is planned.
-- Vouchers deleted in Tally are not yet removed from PostgreSQL.
+- Masters deleted in Tally are not yet removed. Vouchers deleted in Tally are.
+- If a feature is switched on in Tally between runs (for example inventory), run `--force-full-sync` once to pull its existing masters.
+- The ledger-balance check assumes the synced range covers the company's book history. Otherwise it reports WARN, not FAIL.
 - The mock follows Tally's documented XML format. Field-level details should still be confirmed against a live TallyPrime export.
 
 See [`ledgermind-backend/roadmap.md`](ledgermind-backend/roadmap.md) for later phases: the analytics layer, the LLM agent, and the chat frontend.

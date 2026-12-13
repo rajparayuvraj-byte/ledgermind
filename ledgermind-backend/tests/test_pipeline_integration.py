@@ -167,9 +167,9 @@ def test_edited_voucher_is_updated_and_others_skipped(db, tally, sync, company):
     company.touch(v, ledger_entries=new_entries, narration="Edited in Tally")
     sync(company.name)
 
-    db.execute("""SELECT rows_inserted, rows_updated, rows_skipped FROM sync_log
+    db.execute("""SELECT rows_fetched, rows_inserted, rows_updated FROM sync_log
                   WHERE entity_type = 'vouchers' ORDER BY id DESC LIMIT 1""")
-    assert db.fetchone() == (0, 1, len(company.vouchers) - 1)
+    assert db.fetchone() == (1, 0, 1)   # incremental: only the edited voucher is fetched
     db.execute("""SELECT v.narration, SUM(ABS(e.amount)), COUNT(*) FROM vouchers v
                   JOIN voucher_ledger_entries e ON e.voucher_id = v.id
                   WHERE v.tally_guid = %s GROUP BY 1""", (v["guid"],))

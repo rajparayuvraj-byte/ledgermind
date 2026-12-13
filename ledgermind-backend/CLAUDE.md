@@ -105,20 +105,21 @@ and a reachable PostgreSQL. Exit codes: `0` ok, `1` reconciliation FAIL, `2` ext
 
 ## Known gaps / gotchas (confirm before relying on these)
 
-1. **Reconciler does not actually compare against Tally.** It checks PostgreSQL-internal
-   consistency only (row counts, trial balance nets to zero, orphan FKs). True
-   Tally-vs-DB reconciliation (Trial Balance report diff) is still unimplemented.
+1. ~~Reconciler does not compare against Tally~~ — **fixed**: `tally_vouchers` (GUID set
+   equality for the range) and `tally_ledger_balances` (Tally closing = opening + synced
+   lines; WARN if the range doesn't cover book history). Uses `Reconciler(company_name)`.
 2. ~~Company scoping on extraction~~ — **fixed**: extractors carry `company_name` and
    every collection request sends `SVCURRENTCOMPANY` (test:
    `test_sync_targets_the_requested_company_not_the_active_one`).
-3. **"Incremental" is re-fetch-then-skip.** `get_last_alterid()` exists but is unused;
-   incremental mode still fetches the full FY and relies on the ALTERID guard.
+3. ~~"Incremental" is re-fetch-then-skip~~ — **fixed**: `$AlterID > watermark` TDL filter
+   (`extractor.min_alterid`), single request; watermark only advances on success;
+   ledger closing balances refreshed every run (they change without an ALTERID bump).
 4. `sql/002_reconciliation.sql` contains only commented reference queries; nothing to run.
 5. **Daily chunking = ~365 HTTP round-trips** a year. Benchmark (`benchmarks/`): 5k vouchers
    at 100 ms Tally latency take 42 s daily vs 4.8 s monthly. Prefer `monthly`.
 6. ~~No tests~~ — `pytest` suite (unit + end-to-end via `mock_tally/` + Postgres), CI in
    `.github/workflows/ci.yml`. Run: `TEST_DB_HOST=localhost TEST_DB_PASSWORD=… pytest`.
-7. **Deleted vouchers are not removed** from Postgres (no tombstone handling yet).
+7. Deleted **vouchers** are removed (GUID-set diff per range). Deleted **masters** are not yet.
 8. `mock_tally/` follows Tally's documented XML (TYPE attributes, `.LIST` nesting,
    `CATEGORYALLOCATIONS` → `COSTCENTREALLOCATIONS`, `rate/unit`). Confirm field-level
    details against a live TallyPrime export and add a captured fixture when possible.

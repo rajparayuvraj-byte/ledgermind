@@ -78,6 +78,27 @@ class MastersLoader(BaseLoader):
                 }
         return None
 
+    def refresh_ledger_balances(self, company_id: int, ledgers: list[dict]) -> int:
+        """Overwrite closing balances regardless of ALTERID (they change without one)."""
+        from psycopg2.extras import execute_values
+
+        rows = [(company_id, l.get("NAME"), self.safe_numeric(l.get("CLOSINGBALANCE")))
+                for l in ledgers if l.get("NAME")]
+        if not rows:
+            return 0
+        with self.get_cursor() as cur:
+            execute_values(
+                cur,
+                """
+                UPDATE ledgers l SET closing_balance = v.closing::numeric
+                FROM (VALUES %s) AS v(company_id, name, closing)
+                WHERE l.company_id = v.company_id AND l.name = v.name
+                  AND l.closing_balance IS DISTINCT FROM v.closing::numeric
+                """,
+                rows,
+            )
+            return cur.rowcount
+
     def create_dynamic_indexes(self, features: dict[str, bool]) -> None:
         """
         Create targeted indexes only when the corresponding feature is active.
