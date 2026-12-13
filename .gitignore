@@ -28,3 +28,8 @@ logs/*.log
 .vscode/
 .idea/
 .DS_Store
+
+# ── Test artefacts ──
+.pytest_cache/
+.coverage
+htmlcov/
