@@ -87,9 +87,9 @@ class VouchersExtractor(TallyExtractor):
             f"({len(failed_chunks)} chunks failed)"
         )
         if failed_chunks:
-            logger.warning(
-                f"  ⚠️  Failed chunks: {[f'{c['start']}→{c['end']}' for c in failed_chunks]}"
-            )
+            # Built outside the f-string: nested same-quote f-strings need Python 3.12+
+            spans = [f"{c['start']}→{c['end']}" for c in failed_chunks]
+            logger.warning(f"  ⚠️  Failed chunks: {spans}")
 
         return all_vouchers
 
