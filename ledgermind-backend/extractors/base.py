@@ -27,6 +27,9 @@ logger = logging.getLogger("ledgermind.extractor")
 class TallyExtractor:
     """Base class for all Tally extractors. Sends XML, receives dicts."""
 
+    # Attributes that only describe a leaf's data type and carry no data.
+    _TYPE_ONLY_ATTRS = frozenset({"TYPE"})
+
     def __init__(self):
         self.url = settings.tally_url
         self.timeout = settings.request_timeout
@@ -156,6 +159,11 @@ class TallyExtractor:
         if not children_by_tag:
             # Leaf node — return text content
             text = (element.text or "").strip()
+            # Tally's collection export tags every field with its data type,
+            # e.g. <ALTERID TYPE="Number"> 42</ALTERID>. TYPE is metadata, not
+            # data: unwrap it so the field is a plain value like any other.
+            if result and set(element.attrib) <= TallyExtractor._TYPE_ONLY_ATTRS:
+                return text
             if result:
                 # Has attributes + text
                 result["#text"] = text

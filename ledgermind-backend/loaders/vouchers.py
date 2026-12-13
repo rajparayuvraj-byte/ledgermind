@@ -371,9 +371,9 @@ class VouchersLoader(BaseLoader):
                 """
                 UPDATE voucher_ledger_entries vle
                 SET ledger_id = l.id
-                FROM ledgers l
-                JOIN vouchers v ON v.id = vle.voucher_id
-                WHERE vle.ledger_name = l.name
+                FROM ledgers l, vouchers v
+                WHERE v.id = vle.voucher_id
+                  AND vle.ledger_name = l.name
                   AND v.company_id = l.company_id
                   AND v.company_id = %s
                   AND vle.ledger_id IS NULL
@@ -389,9 +389,9 @@ class VouchersLoader(BaseLoader):
                 """
                 UPDATE voucher_inventory_entries vie
                 SET stock_item_id = si.id
-                FROM stock_items si
-                JOIN vouchers v ON v.id = vie.voucher_id
-                WHERE vie.stock_item_name = si.name
+                FROM stock_items si, vouchers v
+                WHERE v.id = vie.voucher_id
+                  AND vie.stock_item_name = si.name
                   AND v.company_id = si.company_id
                   AND v.company_id = %s
                   AND vie.stock_item_id IS NULL
@@ -408,10 +408,10 @@ class VouchersLoader(BaseLoader):
                     """
                     UPDATE godown_allocations ga
                     SET godown_id = g.id
-                    FROM godowns g
-                    JOIN voucher_inventory_entries vie ON vie.id = ga.inventory_entry_id
-                    JOIN vouchers v ON v.id = vie.voucher_id
-                    WHERE ga.godown_name = g.name
+                    FROM godowns g, voucher_inventory_entries vie, vouchers v
+                    WHERE vie.id = ga.inventory_entry_id
+                      AND v.id = vie.voucher_id
+                      AND ga.godown_name = g.name
                       AND v.company_id = g.company_id
                       AND v.company_id = %s
                       AND ga.godown_id IS NULL
@@ -428,10 +428,10 @@ class VouchersLoader(BaseLoader):
                     """
                     UPDATE cost_centre_allocations cca
                     SET cost_centre_id = cc.id
-                    FROM cost_centres cc
-                    JOIN voucher_ledger_entries vle ON vle.id = cca.ledger_entry_id
-                    JOIN vouchers v ON v.id = vle.voucher_id
-                    WHERE cca.cost_centre_name = cc.name
+                    FROM cost_centres cc, voucher_ledger_entries vle, vouchers v
+                    WHERE vle.id = cca.ledger_entry_id
+                      AND v.id = vle.voucher_id
+                      AND cca.cost_centre_name = cc.name
                       AND v.company_id = cc.company_id
                       AND v.company_id = %s
                       AND cca.cost_centre_id IS NULL
