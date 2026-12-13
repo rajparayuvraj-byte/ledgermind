@@ -253,3 +253,30 @@ def test_company_name_is_xml_escaped_in_requests(db, tally, sync):
     tally(c)
     assert sync(c.name) == 0
     assert scalar(db, "SELECT COUNT(*) FROM vouchers") == 5
+
+
+# ── Batch loader edge cases (loader called directly) ───────────────────────
+
+def _voucher(guid, alterid, date="20250401", amount="100.00"):
+    return {"GUID": guid, "ALTERID": str(alterid), "DATE": date, "VOUCHERTYPENAME": "Journal",
+            "ALLLEDGERENTRIES.LIST": [{"LEDGERNAME": "A", "AMOUNT": f"-{amount}"},
+                                      {"LEDGERNAME": "B", "AMOUNT": amount}]}
+
+
+def test_one_bad_voucher_does_not_sink_its_batch(db):
+    from loaders import VouchersLoader, MastersLoader
+    cid = MastersLoader().get_or_create_company("X")
+    loader = VouchersLoader()
+    stats = loader.load_vouchers(cid, [_voucher("g1", 1), _voucher("bad", 1, date="not-a-date"),
+                                       _voucher("g2", 1)])
+    assert (stats["inserted"], stats["skipped"]) == (2, 1)
+    assert scalar(db, "SELECT COUNT(*) FROM voucher_ledger_entries") == 4
+
+
+def test_duplicate_guid_in_one_response_keeps_newest(db):
+    from loaders import VouchersLoader, MastersLoader
+    cid = MastersLoader().get_or_create_company("X")
+    stats = VouchersLoader().load_vouchers(cid, [_voucher("g1", 5, amount="999.00"),
+                                                 _voucher("g1", 3, amount="1.00")])
+    assert stats["inserted"] == 1
+    assert scalar(db, "SELECT MAX(amount) FROM voucher_ledger_entries") == Decimal("999.00")

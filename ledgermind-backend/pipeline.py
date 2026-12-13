@@ -218,7 +218,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
     print("  ✅ Feature profile saved")
 
     active_features = [
-        name for name, label in [
+        label for name, label in [
             ("is_inventory_active", "Inventory"),
             ("is_multi_godown_active", "Multi-Godown"),
             ("is_batches_active", "Batches"),
