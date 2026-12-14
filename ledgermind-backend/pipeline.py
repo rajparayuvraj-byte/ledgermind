@@ -37,7 +37,7 @@ def setup_logging() -> None:
         format="%(asctime)s | %(name)s | %(levelname)s | %(message)s",
         handlers=[
             logging.StreamHandler(sys.stdout),
-            logging.FileHandler(log_file),
+            logging.FileHandler(log_file, encoding="utf-8"),
         ],
     )
 

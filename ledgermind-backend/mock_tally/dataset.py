@@ -222,7 +222,7 @@ def build_company(
                 l["amount"] = sign * l["amount"]
             v["inventory_entries"] = lines
         else:
-            amt = _d(rng.uniform(500, 60000))
+            amt = _d(rng.uniform(500, 60000 if vtype == "Payment" else 15000))
             bank = rng.choice(["HDFC Bank", "Cash"])
             if vtype == "Receipt":
                 party = rng.choice(_CUSTOMERS)

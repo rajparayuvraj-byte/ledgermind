@@ -13,6 +13,14 @@ from dataclasses import dataclass, field
 from dotenv import load_dotenv
 
 
+# Windows terminals (cmd, PowerShell, Git Bash) can default to a legacy code
+# page; make sure the pipeline's emoji/₹ output can never crash it.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 # Load .env from the project root (ledgermind-backend/)
 _env_path = Path(__file__).resolve().parent.parent / ".env"
 if _env_path.exists():
@@ -43,7 +51,7 @@ class Settings:
     # ── Sync Settings ─────────────────────────────────────────────────
     # "daily" or "monthly" — controls voucher extraction chunk size
     chunk_interval: str = field(
-        default_factory=lambda: os.getenv("CHUNK_INTERVAL", "daily").lower()
+        default_factory=lambda: os.getenv("CHUNK_INTERVAL", "monthly").lower()
     )
 
     # ── Retry / Timeout ──────────────────────────────────────────────

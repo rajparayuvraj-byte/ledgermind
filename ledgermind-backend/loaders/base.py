@@ -78,7 +78,7 @@ class BaseLoader:
 
     def run_sql_file(self, filepath: str) -> None:
         """Execute a SQL file against the database."""
-        with open(filepath, "r") as f:
+        with open(filepath, "r", encoding="utf-8") as f:
             sql = f.read()
 
         with self.get_cursor() as cur:
