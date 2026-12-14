@@ -78,6 +78,27 @@ class MastersLoader(BaseLoader):
                 }
         return None
 
+    _DELETABLE = {"groups", "ledgers", "units", "stock_groups", "stock_items",
+                  "godowns", "cost_centres"}
+
+    def delete_missing_masters(self, company_id: int, table: str, tally_guids: set[str]) -> int:
+        """
+        Delete masters Tally no longer has. Rows referencing them keep their
+        name and lose only the resolved id (FKs are ON DELETE SET NULL).
+        Skipped when Tally returned no GUIDs at all, so an empty or failed
+        response can never wipe a table.
+        """
+        if table not in self._DELETABLE:
+            raise ValueError(f"not a deletable master table: {table}")
+        if not tally_guids:
+            return 0
+        with self.get_cursor() as cur:
+            cur.execute(
+                f"DELETE FROM {table} WHERE company_id = %s AND NOT (tally_guid = ANY(%s))",
+                (company_id, list(tally_guids)),
+            )
+            return cur.rowcount
+
     def refresh_ledger_balances(self, company_id: int, ledgers: list[dict]) -> int:
         """Overwrite closing balances regardless of ALTERID (they change without one)."""
         from psycopg2.extras import execute_values

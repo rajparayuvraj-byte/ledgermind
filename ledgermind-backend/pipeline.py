@@ -151,10 +151,9 @@ def run_pipeline(args: argparse.Namespace) -> int:
         masters_loader.run_sql_file(str(schema_file))
         logger.info("Database schema initialized")
 
-    matview_file = Path(__file__).parent / "sql" / "003_materialized_views.sql"
-    if matview_file.exists():
-        masters_loader.run_sql_file(str(matview_file))
-        logger.info("Materialized views initialized")
+    for migration in ("003_materialized_views.sql", "004_fk_on_delete.sql"):
+        masters_loader.run_sql_file(str(Path(__file__).parent / "sql" / migration))
+    logger.info("Database schema initialized")
 
     # ── Reconcile Only Mode ───────────────────────────────────────
     if args.reconcile_only:
@@ -222,8 +221,20 @@ def run_pipeline(args: argparse.Namespace) -> int:
     # Query Tally F11 features to determine which entities to sync
     print("\n🔎 Running feature discovery...")
     features = discovery_extractor.discover_features(company_name)
+    previous_features = masters_loader.get_feature_profile(company_id) or {}
     masters_loader.save_feature_profile(company_id, features)
     print("  ✅ Feature profile saved")
+
+    switched_on = [k for k, on in features.items() if on and not previous_features.get(k, False)]
+    if sync_mode == "incremental" and previous_features and switched_on:
+        # Existing inventory/cost-centre data never got an ALTERID bump, so an
+        # ALTERID-filtered run would miss it. Do one full pass instead.
+        print(f"  ↻ Feature(s) switched on in Tally since last sync: {', '.join(switched_on)}"
+              " — reloading vouchers in full this time")
+        sync_mode = "full"
+        # Unchanged vouchers would be skipped by the ALTERID guard and never get
+        # their new allocations, so drop and reload them (line items cascade).
+        vouchers_loader.delete_all_vouchers(company_id)
 
     active_features = [
         label for name, label in [
@@ -258,6 +269,17 @@ def run_pipeline(args: argparse.Namespace) -> int:
         masters_data = masters_extractor.fetch_all_masters(features)
         masters_extractor.min_alterid = None
         masters_loader.refresh_ledger_balances(company_id, masters_extractor.fetch_ledger_balances())
+
+        # Masters deleted in Tally: compare GUID sets per entity type.
+        removed = {}
+        for table, guids in masters_extractor.fetch_master_guids(features).items():
+            n = masters_loader.delete_missing_masters(company_id, table, guids)
+            if n:
+                removed[table] = n
+        if removed:
+            masters_loader._refresh_hierarchy_views()
+            print("  🗑️  Removed masters deleted in Tally: "
+                  + ", ".join(f"{n} {t}" for t, n in removed.items()))
         master_stats = masters_loader.load_all_masters(
             company_id, masters_data, features
         )

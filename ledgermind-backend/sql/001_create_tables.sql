@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS groups (
     tally_alterid   BIGINT,
     name            TEXT NOT NULL,
     parent_name     TEXT,                        -- raw name from Tally
-    parent_id       INT REFERENCES groups(id),   -- resolved FK
+    parent_id       INT REFERENCES groups(id) ON DELETE SET NULL,   -- resolved FK
     is_revenue      BOOLEAN DEFAULT FALSE,
     is_addable      BOOLEAN DEFAULT TRUE,
     raw_json        JSONB NOT NULL,
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS ledgers (
     tally_alterid   BIGINT,
     name            TEXT NOT NULL,
     parent_name     TEXT,                        -- Group name from Tally
-    group_id        INT REFERENCES groups(id),   -- resolved FK
+    group_id        INT REFERENCES groups(id) ON DELETE SET NULL,   -- resolved FK
     opening_balance NUMERIC(18,2) DEFAULT 0,
     closing_balance NUMERIC(18,2) DEFAULT 0,
     country_name    TEXT,
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS stock_groups (
     tally_alterid   BIGINT,
     name            TEXT NOT NULL,
     parent_name     TEXT,
-    parent_id       INT REFERENCES stock_groups(id),
+    parent_id       INT REFERENCES stock_groups(id) ON DELETE SET NULL,
     raw_json        JSONB NOT NULL,
     synced_at       TIMESTAMPTZ DEFAULT NOW()
 );
@@ -114,9 +114,9 @@ CREATE TABLE IF NOT EXISTS stock_items (
     tally_alterid   BIGINT,
     name            TEXT NOT NULL,
     parent_name     TEXT,
-    stock_group_id  INT REFERENCES stock_groups(id),
+    stock_group_id  INT REFERENCES stock_groups(id) ON DELETE SET NULL,
     base_units      TEXT,
-    unit_id         INT REFERENCES units(id),
+    unit_id         INT REFERENCES units(id) ON DELETE SET NULL,
     opening_balance NUMERIC(18,4) DEFAULT 0,
     opening_rate    NUMERIC(18,4) DEFAULT 0,
     opening_value   NUMERIC(18,2) DEFAULT 0,
@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS vouchers (
     voucher_type        TEXT NOT NULL,
     date                DATE NOT NULL,
     party_ledger_name   TEXT,
-    party_ledger_id     INT REFERENCES ledgers(id),
+    party_ledger_id     INT REFERENCES ledgers(id) ON DELETE SET NULL,
     narration           TEXT,
     reference           TEXT,
     is_cancelled        BOOLEAN DEFAULT FALSE,
@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS voucher_ledger_entries (
     id              SERIAL PRIMARY KEY,
     voucher_id      INT NOT NULL REFERENCES vouchers(id) ON DELETE CASCADE,
     ledger_name     TEXT NOT NULL,
-    ledger_id       INT REFERENCES ledgers(id),
+    ledger_id       INT REFERENCES ledgers(id) ON DELETE SET NULL,
     amount          NUMERIC(18,2) NOT NULL,
     -- Tally XML exports debits as negative amounts (ISDEEMEDPOSITIVE=Yes)
     is_debit        BOOLEAN GENERATED ALWAYS AS (amount < 0) STORED,
@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS voucher_inventory_entries (
     id              SERIAL PRIMARY KEY,
     voucher_id      INT NOT NULL REFERENCES vouchers(id) ON DELETE CASCADE,
     stock_item_name TEXT NOT NULL,
-    stock_item_id   INT REFERENCES stock_items(id),
+    stock_item_id   INT REFERENCES stock_items(id) ON DELETE SET NULL,
     rate            NUMERIC(18,4),
     actual_qty      TEXT,
     billed_qty      TEXT,
@@ -216,7 +216,7 @@ CREATE TABLE IF NOT EXISTS godowns (
     tally_alterid   BIGINT,
     name            TEXT NOT NULL,
     parent_name     TEXT,
-    parent_id       INT REFERENCES godowns(id),
+    parent_id       INT REFERENCES godowns(id) ON DELETE SET NULL,
     has_sub_godowns BOOLEAN DEFAULT FALSE,
     raw_json        JSONB NOT NULL,
     synced_at       TIMESTAMPTZ DEFAULT NOW()
@@ -235,7 +235,7 @@ CREATE TABLE IF NOT EXISTS godown_allocations (
     id                      SERIAL PRIMARY KEY,
     inventory_entry_id      INT NOT NULL REFERENCES voucher_inventory_entries(id) ON DELETE CASCADE,
     godown_name             TEXT NOT NULL,
-    godown_id               INT REFERENCES godowns(id),
+    godown_id               INT REFERENCES godowns(id) ON DELETE SET NULL,
     rate                    NUMERIC(18,4),
     amount                  NUMERIC(18,2),
     actual_qty              TEXT,
@@ -257,7 +257,7 @@ CREATE TABLE IF NOT EXISTS cost_centres (
     tally_alterid   BIGINT,
     name            TEXT NOT NULL,
     parent_name     TEXT,
-    parent_id       INT REFERENCES cost_centres(id),
+    parent_id       INT REFERENCES cost_centres(id) ON DELETE SET NULL,
     category        TEXT,
     raw_json        JSONB NOT NULL,
     synced_at       TIMESTAMPTZ DEFAULT NOW()
@@ -276,7 +276,7 @@ CREATE TABLE IF NOT EXISTS cost_centre_allocations (
     id                  SERIAL PRIMARY KEY,
     ledger_entry_id     INT NOT NULL REFERENCES voucher_ledger_entries(id) ON DELETE CASCADE,
     cost_centre_name    TEXT NOT NULL,
-    cost_centre_id      INT REFERENCES cost_centres(id),
+    cost_centre_id      INT REFERENCES cost_centres(id) ON DELETE SET NULL,
     amount              NUMERIC(18,2),
     raw_json            JSONB
 );
@@ -295,9 +295,9 @@ CREATE TABLE IF NOT EXISTS batches (
     tally_alterid   BIGINT,
     name            TEXT NOT NULL,
     stock_item_name TEXT,
-    stock_item_id   INT REFERENCES stock_items(id),
+    stock_item_id   INT REFERENCES stock_items(id) ON DELETE SET NULL,
     godown_name     TEXT,
-    godown_id       INT REFERENCES godowns(id),
+    godown_id       INT REFERENCES godowns(id) ON DELETE SET NULL,
     mfg_date        DATE,
     expiry_date     DATE,
     opening_balance NUMERIC(18,4) DEFAULT 0,

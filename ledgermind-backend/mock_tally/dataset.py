@@ -52,6 +52,13 @@ class Company:
         self.recompute_closing_balances()
         return v
 
+    def delete_master(self, kind: str, name: str) -> dict:
+        """Simulate deleting a master in Tally, e.g. delete_master("ledgers", "Travel")."""
+        objs = getattr(self, kind)
+        obj = next(o for o in objs if o["name"] == name)
+        objs.remove(obj)
+        return obj
+
     def delete_voucher(self, voucher: dict) -> None:
         """Simulate deleting a voucher in Tally (no ALTERID is bumped)."""
         self.vouchers.remove(voucher)

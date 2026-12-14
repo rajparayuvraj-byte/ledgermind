@@ -130,6 +130,11 @@ class VouchersLoader(BaseLoader):
         RETURNING id, tally_guid, (xmax = 0) AS is_insert
     """
 
+    def delete_all_vouchers(self, company_id: int) -> int:
+        with self.get_cursor() as cur:
+            cur.execute("DELETE FROM vouchers WHERE company_id = %s", (company_id,))
+            return cur.rowcount
+
     def delete_missing(self, company_id: int, start: date, end: date,
                        tally_guids: set[str]) -> int:
         """
