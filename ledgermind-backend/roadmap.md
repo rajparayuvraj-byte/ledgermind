@@ -13,7 +13,11 @@ because every layer above only ever works if the numbers underneath are correct.
 
 ---
 
-## Phase 1 — Trust the pipeline (CURRENT PRIORITY — test suite, CI, mock Tally done; Tally-side reconciliation + true incremental remain)
+## Phase 1 — Trust the pipeline ✅ DONE
+
+Delivered: pytest suite + mock Tally, CI (Linux + Windows), Tally-side reconciliation,
+company scoping, true ALTERID incremental sync, voucher and master deletion handling.
+Remaining nice-to-have: capture a real TallyPrime export as a test fixture.
 
 The pipeline is written but unverified. Nothing above it is worth building until a
 sync is provably correct. Everything here is about **proving the data is right**.

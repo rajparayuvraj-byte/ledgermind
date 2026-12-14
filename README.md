@@ -15,7 +15,69 @@ with real foreign keys, so the data can be queried with plain SQL.
 - **Truly incremental and idempotent.** After the first sync, Tally is asked only for objects whose `ALTERID` is above the last successful sync. Deletions are found by comparing GUID sets. Re-running a sync changes nothing.
 - **Hierarchies flattened.** Recursive group trees become closure tables (materialized views), so a question like "all ledgers under Sundry Debtors" is a single join.
 - **Feature-aware.** The pipeline reads the company's settings and skips inventory, godown and cost-centre work when those features are off in Tally.
-- **Tested without Tally.** A mock Tally server speaks the same XML protocol. 74 tests and the CI run against it, so no Tally licence is needed.
+- **Tested without Tally.** A mock Tally server speaks the same XML protocol. 79 tests and the CI run against it, so no Tally licence is needed.
+
+## Try it yourself in about 10 minutes (Windows + Git Bash)
+
+You don't need Tally or Docker. A built-in **mock Tally** stands in for TallyPrime, so all you need is Python and PostgreSQL. Do steps 1–3 once. After that, step 4 is a single command.
+
+**1. Install the tools.** Use the default options unless a step below says otherwise.
+
+| Tool | Where to get it | Note |
+|---|---|---|
+| Git for Windows (includes **Git Bash**) | https://git-scm.com/download/win | |
+| Python 3.11 or newer | https://www.python.org/downloads/ | Tick **"Add python.exe to PATH"** on the first screen |
+| PostgreSQL 16 | https://www.postgresql.org/download/windows/ (EDB installer) | **Write down the password** you choose for the `postgres` user. Keep port `5432`. You can skip Stack Builder at the end |
+
+**2. Get the code.** Open **Git Bash** (Start menu → "Git Bash") and run:
+
+```bash
+git clone https://github.com/rajparayuvraj-byte/ledgermind.git
+cd ledgermind/ledgermind-backend
+python -m venv venv                  # creates an isolated Python environment
+source venv/Scripts/activate         # your prompt now starts with (venv)
+pip install -r requirements.txt
+```
+
+**3. Tell it your PostgreSQL password.**
+
+```bash
+cp .env.example .env
+notepad .env                         # change DB_PASSWORD=your_password_here to your password, then save
+```
+
+**4. Run the demo.**
+
+```bash
+python demo.py
+```
+
+The demo creates the `ledgermind` database, runs a full sync of 2,000 synthetic vouchers, then edits, adds and deletes a few of them "in Tally" and runs an incremental sync. It finishes with a reconciliation report and a few sample queries. For a bigger run, use `python demo.py --vouchers 20000`.
+
+To look at the tables yourself, open **SQL Shell (psql)** from the Start menu (press Enter to accept each default, then type your password) and try:
+
+```sql
+\c ledgermind
+\dt
+SELECT voucher_type, COUNT(*) FROM vouchers GROUP BY 1;
+```
+
+**Next time** you only need to open Git Bash and run `cd ledgermind/ledgermind-backend`, then `source venv/Scripts/activate`, then `python demo.py`.
+
+<details>
+<summary>Troubleshooting</summary>
+
+- **`python: command not found`.** Re-run the Python installer, choose *Modify*, and tick *Add Python to environment variables*. Then close and reopen Git Bash.
+- **`Could not connect to PostgreSQL`.** Check that `DB_PASSWORD` in `.env` matches the password you chose when installing PostgreSQL. Also check that the *postgresql-x64-16* service is running: press Win+R, type `services.msc`, and look for it in the list.
+- **macOS or Linux.** The steps are the same, except you activate the environment with `source venv/bin/activate`.
+
+This exact sequence runs on a fresh Windows machine in CI on every push (the `windows-quickstart` job).
+</details>
+
+### Other ways to run it
+
+- **With Docker:** `docker compose up --build pipeline` starts PostgreSQL, the mock Tally and a full sync.
+- **Against a real TallyPrime:** enable Tally's HTTP server (port 9000) and set `TALLY_URL` in `.env`. Then run `python pipeline.py`, which asks you to pick a company, or `python pipeline.py --company "Name" --full-sync`. See [`ledgermind-backend/README.md`](ledgermind-backend/README.md) for every flag.
 
 ---
 
@@ -117,15 +179,6 @@ FROM ledgers l JOIN mv_group_ancestors a ON a.group_id = l.group_id
 WHERE a.ancestor_name = 'Sundry Debtors';
 ```
 
-## Run it in one command (no Tally needed)
-
-```bash
-docker compose up --build pipeline        # Postgres + mock Tally (5,000 vouchers) + full sync
-docker compose exec postgres psql -U postgres -d ledgermind
-```
-
-To run against a real TallyPrime instead, follow [`ledgermind-backend/README.md`](ledgermind-backend/README.md).
-
 ## Testing
 
 ```bash
@@ -134,7 +187,13 @@ pip install -r requirements.txt -r requirements-dev.txt
 TEST_DB_HOST=localhost TEST_DB_PASSWORD=postgres pytest      # needs a Postgres; unit tests run without one
 ```
 
-- **Incremental tests** (`tests/test_incremental_sync.py`) cover the second run fetching only edited and new vouchers, the watermark never moving backwards, a failed chunk not advancing it, deletions in Tally removed in both modes, closing balances following voucher edits, and the reconciler catching a missing voucher, a tampered amount, and a missing ledger.
+- **Incremental tests** (`tests/test_incremental_sync.py`) cover:
+  - the second run fetching only edited and new vouchers;
+  - the watermark never moving backwards, and a failed chunk not advancing it;
+  - vouchers and masters deleted in Tally being removed, in both modes;
+  - closing balances following voucher edits;
+  - a feature switched on in Tally triggering a full pass;
+  - the reconciler catching a missing voucher, a tampered amount, and a missing ledger.
 - **Unit tests** cover XML flattening, Tally number, date and boolean formats, and month and year boundaries when chunking.
 - **End-to-end tests** run the real CLI entry point against [`mock_tally/`](ledgermind-backend/mock_tally/), an HTTP server that imitates Tally's XML quirks: `TYPE` attributes, padded numbers, `NAME` attributes, `&amp;`, two-level cost-centre nesting, and `rate/unit` strings. They assert:
   - every nested element lands as a row, and every amount matches to the paisa;
@@ -145,7 +204,7 @@ TEST_DB_HOST=localhost TEST_DB_PASSWORD=postgres pytest      # needs a Postgres;
   - a multi-company Tally syncs only the requested company;
   - a company without inventory leaves the inventory tables empty;
   - one bad voucher is isolated without losing the rest of its batch.
-- **CI** runs the suite on Python 3.11, 3.12 and 3.13 with PostgreSQL 16, and runs the Docker demo end to end.
+- **CI** runs the suite on Python 3.11, 3.12 and 3.13 with PostgreSQL 16 on Linux, runs the Docker demo end to end, and follows the Windows quick-start above step by step on `windows-latest`.
 
 ### Bugs the test suite caught
 
@@ -187,7 +246,7 @@ latency per request and 5,000 vouchers:
 | run | what is requested from Tally |
 |---|---|
 | first sync / `--force-full-sync` | everything, chunked by month (`--force-full-sync` wipes the company's local rows first) |
-| later runs | masters and vouchers with `$AlterID > watermark` (a TDL filter, one request), a GUID-only voucher list to detect deletions, and ledger closing balances |
+| later runs | masters and vouchers with `$AlterID > watermark` (a TDL filter, one request), GUID-only lists of vouchers and masters to detect deletions, and ledger closing balances |
 
 The watermark is the highest `ALTERID` recorded by the last **successful** run
 in `sync_log`. If any chunk fails, the run fails and the watermark stays put, so
@@ -202,14 +261,15 @@ Measured with 100 ms of Tally latency and 50 vouchers edited between runs:
 | 5,000 | 5.6 s | **1.7 s** |
 | 20,000 | 15.7 s | **2.3 s** (6.9x faster) |
 
-## Limitations and next steps
+## Design decisions
 
-- Masters deleted in Tally are not yet removed. Vouchers deleted in Tally are.
-- If a feature is switched on in Tally between runs (for example inventory), run `--force-full-sync` once to pull its existing masters.
-- The ledger-balance check assumes the synced range covers the company's book history. Otherwise it reports WARN, not FAIL.
-- The mock follows Tally's documented XML format. Field-level details should still be confirmed against a live TallyPrime export.
+- **Deletions.** Deleting something in Tally bumps no `ALTERID`, so every run also fetches lightweight GUID-only lists and removes vouchers and masters that Tally no longer has. If Tally returns an empty list, nothing is deleted, so a failed response can never wipe a table. Foreign keys are `ON DELETE SET NULL`: a row that pointed at a deleted master keeps its name, and the orphan check reports it.
+- **Features switched on later.** If inventory, godowns or cost centres are switched on in Tally between runs, the existing objects never got an `ALTERID` bump. The next run notices the change in the company's settings and does one full pass.
+- **Ledger-balance check.** This check compares Tally's closing balance with the opening balance plus the synced lines. It is exact when the synced range covers the company's whole book history, which is the case for a company created in the current financial year. For older companies, it reports differences as WARN rather than FAIL.
+- **Batches** are sub-objects of stock items in Tally and have no GUID of their own, so they are upserted but not checked for deletion.
+- **Mock vs real Tally.** The mock reproduces TallyPrime's documented XML export format. If a real export ever disagrees, capture it into `tests/` as a fixture.
 
-See [`ledgermind-backend/roadmap.md`](ledgermind-backend/roadmap.md) for later phases: the analytics layer, the LLM agent, and the chat frontend.
+This repository is the data layer of LedgerMind. The roadmap's later phases (an analytics query layer, an LLM agent over it, and a chat frontend) build on these tables. See [`ledgermind-backend/roadmap.md`](ledgermind-backend/roadmap.md).
 
 ## Authors
 

@@ -1,5 +1,9 @@
 # 🧠 LedgerMind Backend
 
+> New here? The [root README](../README.md) has a 10-minute Windows walkthrough
+> (`python demo.py`, no Tally needed), the architecture, schema, tests and benchmarks.
+> This page is the reference for running against a **real TallyPrime**.
+
 An enterprise-grade, resilient Tally-to-PostgreSQL data pipeline. LedgerMind doesn't just copy data; it intelligently understands a company's Tally configuration and dynamically adapts its relational schema to match.
 
 ## 🌟 Key Features
@@ -55,7 +59,7 @@ DB_USER=postgres
 DB_PASSWORD=your_secure_password
 
 # ── Sync Performance ──
-CHUNK_INTERVAL=daily    # Use "daily" for large DBs to prevent timeouts
+CHUNK_INTERVAL=monthly  # default; use "daily" only if Tally times out on a month
 ```
 
 ### 3. Database Initialization
