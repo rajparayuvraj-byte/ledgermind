@@ -61,3 +61,38 @@ jobs:
             END \$\$;"
       - if: always()
         run: docker compose down -v
+
+  windows-quickstart:
+    # Follows the README's Windows + Git Bash quick-start word for word,
+    # using the PostgreSQL that ships on GitHub's Windows runners.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ledgermind-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start PostgreSQL
+        run: |
+          "$PGBIN/pg_ctl" start -D "$PGDATA" -w
+          "$PGBIN/psql" -U postgres -c "ALTER USER postgres PASSWORD 'postgres'"
+        env:
+          PGPASSWORD: root
+      - name: README quick-start
+        run: |
+          python -m venv venv
+          source venv/Scripts/activate
+          pip install -r requirements.txt
+          cp .env.example .env
+          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=postgres/' .env
+          python demo.py --vouchers 500
+      - name: Full test suite on Windows
+        run: |
+          source venv/Scripts/activate
+          pip install -r requirements-dev.txt
+          pytest
+        env:
+          TEST_DB_PASSWORD: postgres
