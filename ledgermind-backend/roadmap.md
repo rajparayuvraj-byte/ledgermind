@@ -8,12 +8,12 @@ because every layer above only ever works if the numbers underneath are correct.
 
 ```
  Tally ──▶ [1] Ingestion pipeline ──▶ Postgres ──▶ [2] Python tools ──▶ [3] Agent ──▶ [4] Frontend
-            (built, untested)          (schema)      (query layer)       (LLM)        (chat + charts)
+            (built, tested)            (schema)      (query layer)       (LLM)        (chat + charts)
 ```
 
 ---
 
-## Phase 1 — Trust the pipeline (CURRENT PRIORITY)
+## Phase 1 — Trust the pipeline (CURRENT PRIORITY — test suite, CI, mock Tally done; Tally-side reconciliation + true incremental remain)
 
 The pipeline is written but unverified. Nothing above it is worth building until a
 sync is provably correct. Everything here is about **proving the data is right**.

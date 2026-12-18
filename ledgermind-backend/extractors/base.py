@@ -17,6 +17,7 @@ from typing import Any
 from collections import defaultdict
 
 import requests
+from xml.sax.saxutils import escape as xml_escape
 
 from config import settings
 
@@ -27,7 +28,13 @@ logger = logging.getLogger("ledgermind.extractor")
 class TallyExtractor:
     """Base class for all Tally extractors. Sends XML, receives dicts."""
 
-    def __init__(self):
+    # Attributes that only describe a leaf's data type and carry no data.
+    _TYPE_ONLY_ATTRS = frozenset({"TYPE"})
+
+    def __init__(self, company_name: str | None = None):
+        # Target company for every request (SVCURRENTCOMPANY). Without it Tally
+        # answers from whichever company happens to be active in its UI.
+        self.company_name = company_name
         self.url = settings.tally_url
         self.timeout = settings.request_timeout
         self.max_retries = settings.max_retries
@@ -156,6 +163,11 @@ class TallyExtractor:
         if not children_by_tag:
             # Leaf node — return text content
             text = (element.text or "").strip()
+            # Tally's collection export tags every field with its data type,
+            # e.g. <ALTERID TYPE="Number"> 42</ALTERID>. TYPE is metadata, not
+            # data: unwrap it so the field is a plain value like any other.
+            if result and set(element.attrib) <= TallyExtractor._TYPE_ONLY_ATTRS:
+                return text
             if result:
                 # Has attributes + text
                 result["#text"] = text
@@ -268,6 +280,8 @@ class TallyExtractor:
             to_date: End date in YYYYMMDD format.
             company_name: Target company name (for SVCURRENTCOMPANY).
         """
+        company_name = company_name or self.company_name
+
         # Static variables
         static_vars = "        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>\n"
         if from_date:
@@ -275,7 +289,7 @@ class TallyExtractor:
         if to_date:
             static_vars += f'        <SVTODATE TYPE="Date">{to_date}</SVTODATE>\n'
         if company_name:
-            static_vars += f"        <SVCURRENTCOMPANY>{company_name}</SVCURRENTCOMPANY>\n"
+            static_vars += f"        <SVCURRENTCOMPANY>{xml_escape(company_name)}</SVCURRENTCOMPANY>\n"
 
         # Native methods (default: fetch everything)
         if native_methods is None:

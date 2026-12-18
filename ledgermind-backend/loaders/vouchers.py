@@ -57,26 +57,30 @@ class VouchersLoader(BaseLoader):
             "cost_centre_allocations": 0,
         }
 
+        # Drop GUID-less records; if Tally returned a GUID twice, keep the newest.
+        latest: dict[str, dict] = {}
         for record in vouchers:
             guid = record.get("GUID", record.get("guid", ""))
             if not guid:
                 stats["skipped"] += 1
                 continue
+            prev = latest.get(guid)
+            if prev is None or self.safe_int(record.get("ALTERID")) >= self.safe_int(prev.get("ALTERID")):
+                latest[guid] = record
+        unique = list(latest.values())
+        stats["skipped"] += len(vouchers) - stats["skipped"] - len(unique)
 
+        for start in range(0, len(unique), self.BATCH_SIZE):
+            batch = unique[start:start + self.BATCH_SIZE]
             try:
-                result = self._upsert_voucher_with_entries(
-                    company_id, guid, record, features
-                )
-                stats[result["action"]] += 1
-                stats["ledger_entries"] += result["ledger_entries"]
-                stats["inventory_entries"] += result["inventory_entries"]
-                stats["godown_allocations"] += result.get("godown_allocations", 0)
-                stats["cost_centre_allocations"] += result.get("cost_centre_allocations", 0)
+                result = self._load_batch(company_id, batch, features)
             except Exception as e:
-                logger.error(
-                    f"Failed to load voucher {guid}: {e}"
-                )
-                stats["skipped"] += 1
+                # One bad voucher must not sink the batch: replay it row by row
+                # so the failure is isolated and logged against its GUID.
+                logger.warning(f"Batch load failed ({e}); retrying {len(batch)} vouchers one by one")
+                result = self._load_one_by_one(company_id, batch, features)
+            for k, v in result.items():
+                stats[k] += v
 
         # Resolve FKs after all vouchers loaded
         self._resolve_voucher_fks(company_id, features)
@@ -97,6 +101,176 @@ class VouchersLoader(BaseLoader):
         return stats
 
     # ── Internal ──────────────────────────────────────────────────────
+
+    # Vouchers per transaction. Each batch costs a fixed handful of round trips
+    # (header upsert, child deletes, 4 bulk inserts) instead of ~6 per voucher.
+    BATCH_SIZE = 1000
+
+    _HEADER_UPSERT = """
+        INSERT INTO vouchers (
+            company_id, tally_guid, tally_alterid, voucher_number,
+            voucher_type, date, party_ledger_name, narration,
+            reference, is_cancelled, is_optional, total_amount, raw_json
+        ) VALUES %s
+        ON CONFLICT (tally_guid) DO UPDATE
+            SET tally_alterid = EXCLUDED.tally_alterid,
+                voucher_number = EXCLUDED.voucher_number,
+                voucher_type = EXCLUDED.voucher_type,
+                date = EXCLUDED.date,
+                party_ledger_name = EXCLUDED.party_ledger_name,
+                narration = EXCLUDED.narration,
+                reference = EXCLUDED.reference,
+                is_cancelled = EXCLUDED.is_cancelled,
+                is_optional = EXCLUDED.is_optional,
+                total_amount = EXCLUDED.total_amount,
+                raw_json = EXCLUDED.raw_json,
+                synced_at = NOW()
+            WHERE EXCLUDED.tally_alterid > vouchers.tally_alterid
+                OR vouchers.tally_alterid IS NULL
+        RETURNING id, tally_guid, (xmax = 0) AS is_insert
+    """
+
+    def _load_one_by_one(self, company_id: int, batch: list[dict], features: dict) -> dict[str, int]:
+        stats = dict.fromkeys(("inserted", "updated", "skipped", "ledger_entries",
+                               "inventory_entries", "godown_allocations",
+                               "cost_centre_allocations"), 0)
+        for record in batch:
+            guid = record.get("GUID", record.get("guid", ""))
+            try:
+                result = self._upsert_voucher_with_entries(company_id, guid, record, features)
+            except Exception as e:
+                logger.error(f"Failed to load voucher {guid}: {e}")
+                stats["skipped"] += 1
+                continue
+            stats[result["action"]] += 1
+            for k in ("ledger_entries", "inventory_entries", "godown_allocations",
+                      "cost_centre_allocations"):
+                stats[k] += result.get(k, 0)
+        return stats
+
+    def _load_batch(self, company_id: int, batch: list[dict], features: dict) -> dict[str, int]:
+        """Upsert a batch of vouchers and their exploded line items in ONE transaction."""
+        from psycopg2.extras import execute_values
+
+        headers = []
+        for r in batch:
+            entries = self._as_list(r.get("ALLLEDGERENTRIES.LIST", r.get("ALLLEDGERENTRIES_LIST")))
+            amounts = [self.safe_numeric(e.get("AMOUNT", 0)) for e in entries]
+            headers.append((
+                company_id,
+                r.get("GUID", r.get("guid")),
+                self.safe_int(r.get("ALTERID", r.get("alterid"))),
+                r.get("VOUCHERNUMBER", r.get("voucher_number")),
+                r.get("VOUCHERTYPENAME", r.get("voucher_type", "Unknown")),
+                self._parse_date(r.get("DATE", r.get("date", ""))),
+                r.get("PARTYLEDGERNAME", r.get("party_ledger_name")),
+                r.get("NARRATION", r.get("narration")),
+                r.get("REFERENCE", r.get("reference")),
+                r.get("ISCANCELLED", r.get("is_cancelled", False)),
+                r.get("ISOPTIONAL", r.get("is_optional", False)),
+                sum(a for a in amounts if a > 0),
+                self.to_jsonb(r),
+            ))
+        by_guid = {h[1]: r for h, r in zip(headers, batch)}
+
+        stats = dict.fromkeys(("inserted", "updated", "skipped", "ledger_entries",
+                               "inventory_entries", "godown_allocations",
+                               "cost_centre_allocations"), 0)
+
+        with self.get_cursor() as cur:
+            changed = execute_values(cur, self._HEADER_UPSERT, headers,
+                                     page_size=len(headers), fetch=True)
+            stats["skipped"] = len(batch) - len(changed)
+            updated_ids = [vid for vid, _, is_insert in changed if not is_insert]
+            stats["inserted"] = len(changed) - len(updated_ids)
+            stats["updated"] = len(updated_ids)
+            if not changed:
+                return stats
+
+            if updated_ids:  # replace, don't append, the lines of edited vouchers
+                cur.execute("DELETE FROM voucher_ledger_entries WHERE voucher_id = ANY(%s)", (updated_ids,))
+                cur.execute("DELETE FROM voucher_inventory_entries WHERE voucher_id = ANY(%s)", (updated_ids,))
+
+            # Build child rows. Ids are reserved up front from the sequences so
+            # allocations can reference their parent line without relying on
+            # RETURNING order.
+            ledger_rows, cc_rows, inv_rows, gd_rows = [], [], [], []
+            pending_ledger, pending_inv = [], []
+            for voucher_id, guid, _ in changed:
+                r = by_guid[guid]
+                for e in self._as_list(r.get("ALLLEDGERENTRIES.LIST", r.get("ALLLEDGERENTRIES_LIST"))):
+                    name = e.get("LEDGERNAME", e.get("ledger_name", ""))
+                    if name:
+                        pending_ledger.append((voucher_id, name, e))
+                for e in self._as_list(r.get("ALLINVENTORYENTRIES.LIST", r.get("ALLINVENTORYENTRIES_LIST"))):
+                    name = e.get("STOCKITEMNAME", e.get("stock_item_name", ""))
+                    if name:
+                        pending_inv.append((voucher_id, name, e))
+
+            le_ids = self._reserve_ids(cur, "voucher_ledger_entries", len(pending_ledger))
+            ie_ids = self._reserve_ids(cur, "voucher_inventory_entries", len(pending_inv))
+
+            for le_id, (voucher_id, name, e) in zip(le_ids, pending_ledger):
+                ledger_rows.append((le_id, voucher_id, name,
+                                    self.safe_numeric(e.get("AMOUNT", e.get("amount", 0))),
+                                    self.to_jsonb(e)))
+                if features.get("is_cost_centres_active", False):
+                    for a in self._cost_centre_allocations(e):
+                        cc = a.get("NAME", a.get("name", ""))
+                        if cc:
+                            cc_rows.append((le_id, cc, self.safe_numeric(a.get("AMOUNT", a.get("amount")), None),
+                                            self.to_jsonb(a)))
+
+            for ie_id, (voucher_id, name, e) in zip(ie_ids, pending_inv):
+                inv_rows.append((ie_id, voucher_id, name,
+                                 self.safe_numeric(e.get("RATE", e.get("rate")), None),
+                                 e.get("ACTUALQTY", e.get("actual_qty")),
+                                 e.get("BILLEDQTY", e.get("billed_qty")),
+                                 self.safe_numeric(e.get("AMOUNT", e.get("amount")), None),
+                                 self.to_jsonb(e)))
+                if features.get("is_multi_godown_active", False):
+                    for a in self._as_list(e.get("BATCHALLOCATIONS.LIST", e.get("BATCHALLOCATIONS_LIST"))):
+                        gd = a.get("GODOWNNAME", a.get("godown_name", ""))
+                        if gd:
+                            gd_rows.append((ie_id, gd,
+                                            self.safe_numeric(a.get("RATE", a.get("rate")), None),
+                                            self.safe_numeric(a.get("AMOUNT", a.get("amount")), None),
+                                            a.get("ACTUALQTY", a.get("actual_qty")),
+                                            a.get("BILLEDQTY", a.get("billed_qty")),
+                                            self.to_jsonb(a)))
+
+            if ledger_rows:
+                execute_values(cur, """INSERT INTO voucher_ledger_entries
+                    (id, voucher_id, ledger_name, amount, raw_json) VALUES %s""",
+                    ledger_rows, page_size=5000)
+            if cc_rows:
+                execute_values(cur, """INSERT INTO cost_centre_allocations
+                    (ledger_entry_id, cost_centre_name, amount, raw_json) VALUES %s""",
+                    cc_rows, page_size=5000)
+            if inv_rows:
+                execute_values(cur, """INSERT INTO voucher_inventory_entries
+                    (id, voucher_id, stock_item_name, rate, actual_qty, billed_qty, amount, raw_json)
+                    VALUES %s""", inv_rows, page_size=5000)
+            if gd_rows:
+                execute_values(cur, """INSERT INTO godown_allocations
+                    (inventory_entry_id, godown_name, rate, amount, actual_qty, billed_qty, raw_json)
+                    VALUES %s""", gd_rows, page_size=5000)
+
+        stats["ledger_entries"] = len(ledger_rows)
+        stats["inventory_entries"] = len(inv_rows)
+        stats["cost_centre_allocations"] = len(cc_rows)
+        stats["godown_allocations"] = len(gd_rows)
+        return stats
+
+    @staticmethod
+    def _reserve_ids(cur, table: str, n: int) -> list[int]:
+        if n == 0:
+            return []
+        cur.execute(
+            "SELECT nextval(pg_get_serial_sequence(%s, 'id')) FROM generate_series(1, %s)",
+            (table, n),
+        )
+        return [row[0] for row in cur.fetchall()]
 
     def _upsert_voucher_with_entries(
         self, company_id: int, guid: str, record: dict,
@@ -239,12 +413,7 @@ class VouchersLoader(BaseLoader):
 
                 # Explode cost centre allocations if feature is active
                 if le_id and features.get("is_cost_centres_active", False):
-                    cc_allocs = entry.get(
-                        "COSTCENTREALLOCATIONS_LIST",
-                        entry.get("COSTCENTREALLOCATIONS.LIST", [])
-                    )
-                    if not isinstance(cc_allocs, list):
-                        cc_allocs = [cc_allocs] if cc_allocs else []
+                    cc_allocs = self._cost_centre_allocations(entry)
 
                     for alloc in cc_allocs:
                         cc_name = alloc.get("NAME", alloc.get("name", ""))
@@ -359,7 +528,7 @@ class VouchersLoader(BaseLoader):
                 WHERE v.party_ledger_name = l.name
                   AND v.company_id = l.company_id
                   AND v.company_id = %s
-                  AND v.party_ledger_id IS NULL
+                  AND v.party_ledger_id IS DISTINCT FROM l.id
                   AND v.party_ledger_name IS NOT NULL
                 """,
                 (company_id,),
@@ -371,12 +540,12 @@ class VouchersLoader(BaseLoader):
                 """
                 UPDATE voucher_ledger_entries vle
                 SET ledger_id = l.id
-                FROM ledgers l
-                JOIN vouchers v ON v.id = vle.voucher_id
-                WHERE vle.ledger_name = l.name
+                FROM ledgers l, vouchers v
+                WHERE v.id = vle.voucher_id
+                  AND vle.ledger_name = l.name
                   AND v.company_id = l.company_id
                   AND v.company_id = %s
-                  AND vle.ledger_id IS NULL
+                  AND vle.ledger_id IS DISTINCT FROM l.id
                 """,
                 (company_id,),
             )
@@ -389,12 +558,12 @@ class VouchersLoader(BaseLoader):
                 """
                 UPDATE voucher_inventory_entries vie
                 SET stock_item_id = si.id
-                FROM stock_items si
-                JOIN vouchers v ON v.id = vie.voucher_id
-                WHERE vie.stock_item_name = si.name
+                FROM stock_items si, vouchers v
+                WHERE v.id = vie.voucher_id
+                  AND vie.stock_item_name = si.name
                   AND v.company_id = si.company_id
                   AND v.company_id = %s
-                  AND vie.stock_item_id IS NULL
+                  AND vie.stock_item_id IS DISTINCT FROM si.id
                 """,
                 (company_id,),
             )
@@ -408,13 +577,13 @@ class VouchersLoader(BaseLoader):
                     """
                     UPDATE godown_allocations ga
                     SET godown_id = g.id
-                    FROM godowns g
-                    JOIN voucher_inventory_entries vie ON vie.id = ga.inventory_entry_id
-                    JOIN vouchers v ON v.id = vie.voucher_id
-                    WHERE ga.godown_name = g.name
+                    FROM godowns g, voucher_inventory_entries vie, vouchers v
+                    WHERE vie.id = ga.inventory_entry_id
+                      AND v.id = vie.voucher_id
+                      AND ga.godown_name = g.name
                       AND v.company_id = g.company_id
                       AND v.company_id = %s
-                      AND ga.godown_id IS NULL
+                      AND ga.godown_id IS DISTINCT FROM g.id
                     """,
                     (company_id,),
                 )
@@ -428,13 +597,13 @@ class VouchersLoader(BaseLoader):
                     """
                     UPDATE cost_centre_allocations cca
                     SET cost_centre_id = cc.id
-                    FROM cost_centres cc
-                    JOIN voucher_ledger_entries vle ON vle.id = cca.ledger_entry_id
-                    JOIN vouchers v ON v.id = vle.voucher_id
-                    WHERE cca.cost_centre_name = cc.name
+                    FROM cost_centres cc, voucher_ledger_entries vle, vouchers v
+                    WHERE vle.id = cca.ledger_entry_id
+                      AND v.id = vle.voucher_id
+                      AND cca.cost_centre_name = cc.name
                       AND v.company_id = cc.company_id
                       AND v.company_id = %s
-                      AND cca.cost_centre_id IS NULL
+                      AND cca.cost_centre_id IS DISTINCT FROM cc.id
                     """,
                     (company_id,),
                 )
@@ -445,6 +614,26 @@ class VouchersLoader(BaseLoader):
         logger.info("  ✅ Voucher FK resolution complete")
 
     # ── Utilities ─────────────────────────────────────────────────────
+
+    @staticmethod
+    def _as_list(value: Any) -> list:
+        if isinstance(value, list):
+            return value
+        return [value] if isinstance(value, dict) else []
+
+    @classmethod
+    def _cost_centre_allocations(cls, entry: dict) -> list[dict]:
+        """
+        Collect cost centre allocations for a ledger entry.
+
+        Tally nests them under a cost category:
+            ALLLEDGERENTRIES.LIST → CATEGORYALLOCATIONS.LIST → COSTCENTREALLOCATIONS.LIST
+        Older exports may place them directly on the entry; accept both.
+        """
+        allocs = cls._as_list(entry.get("COSTCENTREALLOCATIONS.LIST"))
+        for category in cls._as_list(entry.get("CATEGORYALLOCATIONS.LIST")):
+            allocs += cls._as_list(category.get("COSTCENTREALLOCATIONS.LIST"))
+        return allocs
 
     @staticmethod
     def _parse_date(date_str: str) -> date | None:

@@ -1,0 +1,35 @@
+# One-command demo: synthetic Tally company → pipeline → PostgreSQL.
+#   docker compose up --build pipeline
+#   docker compose exec postgres psql -U postgres -d ledgermind
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ledgermind
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+
+  mock-tally:
+    build: ./ledgermind-backend
+    command: ["python", "-m", "mock_tally.server", "--port", "9000", "--vouchers", "${VOUCHERS:-5000}"]
+    ports: ["9000:9000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 9000), 2)"]
+      interval: 2s
+      retries: 30
+
+  pipeline:
+    build: ./ledgermind-backend
+    depends_on:
+      postgres: { condition: service_healthy }
+      mock-tally: { condition: service_healthy }
+    environment:
+      TALLY_URL: http://mock-tally:9000
+      DB_HOST: postgres
+      DB_PASSWORD: postgres
+      CHUNK_INTERVAL: monthly
+    command: ["python", "pipeline.py", "--company", "Demo Traders Pvt Ltd", "--full-sync"]

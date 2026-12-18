@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+
+    defaults:
+      run:
+        working-directory: ledgermind-backend
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: ledgermind-backend/requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Unit + integration tests (mock Tally → PostgreSQL 16)
+        env:
+          TEST_DB_HOST: localhost
+          TEST_DB_PORT: "5432"
+          TEST_DB_USER: postgres
+          TEST_DB_PASSWORD: postgres
+        run: pytest --cov=extractors --cov=loaders --cov=pipeline --cov=reconciler --cov-report=term-missing
+
+  demo:
+    # Proves the one-command demo works: docker compose → mock Tally → pipeline → Postgres
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run pipeline against mock Tally
+        run: docker compose up --build --abort-on-container-exit --exit-code-from pipeline pipeline
+        env:
+          VOUCHERS: "2000"
+      - name: Check rows landed
+        run: |
+          docker compose up -d postgres
+          docker compose exec -T postgres psql -U postgres -d ledgermind -v ON_ERROR_STOP=1 -c "
+            SELECT voucher_type, COUNT(*) FROM vouchers GROUP BY 1 ORDER BY 2 DESC;
+            DO \$\$ BEGIN
+              IF (SELECT COUNT(*) FROM vouchers) <> 2000 THEN RAISE EXCEPTION 'expected 2000 vouchers'; END IF;
+            END \$\$;"
+      - if: always()
+        run: docker compose down -v

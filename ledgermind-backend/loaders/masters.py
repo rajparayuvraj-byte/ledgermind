@@ -362,7 +362,7 @@ class MastersLoader(BaseLoader):
                     guid,
                     alterid,
                     record.get("NAME", record.get("name", "")),
-                    record.get("PARENT", record.get("parent")),
+                    self.clean_name(record.get("PARENT", record.get("parent"))),
                     record.get("ISREVENUE", record.get("is_revenue", False)),
                     record.get("ISADDABLE", record.get("is_addable", True)),
                     self.to_jsonb(record),
@@ -398,7 +398,7 @@ class MastersLoader(BaseLoader):
                     guid,
                     alterid,
                     record.get("NAME", record.get("name", "")),
-                    record.get("PARENT", record.get("parent")),
+                    self.clean_name(record.get("PARENT", record.get("parent"))),
                     self.to_jsonb(record),
                 ),
             )
@@ -440,7 +440,7 @@ class MastersLoader(BaseLoader):
                     guid,
                     alterid,
                     record.get("NAME", record.get("name", "")),
-                    record.get("PARENT", record.get("parent")),
+                    self.clean_name(record.get("PARENT", record.get("parent"))),
                     self.safe_numeric(record.get("OPENINGBALANCE", record.get("opening_balance"))),
                     self.safe_numeric(record.get("CLOSINGBALANCE", record.get("closing_balance"))),
                     record.get("COUNTRYNAME", record.get("country_name")),
@@ -488,7 +488,7 @@ class MastersLoader(BaseLoader):
                     guid,
                     alterid,
                     record.get("NAME", record.get("name", "")),
-                    record.get("PARENT", record.get("parent")),
+                    self.clean_name(record.get("PARENT", record.get("parent"))),
                     record.get("BASEUNITS", record.get("base_units")),
                     self.safe_numeric(record.get("OPENINGBALANCE", record.get("opening_balance"))),
                     self.safe_numeric(record.get("OPENINGRATE", record.get("opening_rate"))),
@@ -594,7 +594,7 @@ class MastersLoader(BaseLoader):
                     guid,
                     alterid,
                     record.get("NAME", record.get("name", "")),
-                    record.get("PARENT", record.get("parent")),
+                    self.clean_name(record.get("PARENT", record.get("parent"))),
                     record.get("HASSUBGODOWNS", record.get("has_sub_godowns", False)),
                     self.to_jsonb(record),
                 ),
@@ -631,7 +631,7 @@ class MastersLoader(BaseLoader):
                     guid,
                     alterid,
                     record.get("NAME", record.get("name", "")),
-                    record.get("PARENT", record.get("parent")),
+                    self.clean_name(record.get("PARENT", record.get("parent"))),
                     record.get("CATEGORY", record.get("category")),
                     self.to_jsonb(record),
                 ),
@@ -730,7 +730,7 @@ class MastersLoader(BaseLoader):
                 WHERE g.parent_name = p.name
                   AND g.company_id = p.company_id
                   AND g.company_id = %s
-                  AND g.parent_id IS NULL
+                  AND g.parent_id IS DISTINCT FROM p.id
                   AND g.parent_name IS NOT NULL
                 """,
                 (company_id,),
@@ -746,7 +746,7 @@ class MastersLoader(BaseLoader):
                 WHERE l.parent_name = g.name
                   AND l.company_id = g.company_id
                   AND l.company_id = %s
-                  AND l.group_id IS NULL
+                  AND l.group_id IS DISTINCT FROM g.id
                   AND l.parent_name IS NOT NULL
                 """,
                 (company_id,),
@@ -763,7 +763,7 @@ class MastersLoader(BaseLoader):
                     WHERE sg.parent_name = p.name
                       AND sg.company_id = p.company_id
                       AND sg.company_id = %s
-                      AND sg.parent_id IS NULL
+                      AND sg.parent_id IS DISTINCT FROM p.id
                       AND sg.parent_name IS NOT NULL
                     """,
                     (company_id,),
@@ -779,7 +779,7 @@ class MastersLoader(BaseLoader):
                     WHERE si.parent_name = sg.name
                       AND si.company_id = sg.company_id
                       AND si.company_id = %s
-                      AND si.stock_group_id IS NULL
+                      AND si.stock_group_id IS DISTINCT FROM sg.id
                       AND si.parent_name IS NOT NULL
                     """,
                     (company_id,),
@@ -795,7 +795,7 @@ class MastersLoader(BaseLoader):
                     WHERE si.base_units = u.name
                       AND si.company_id = u.company_id
                       AND si.company_id = %s
-                      AND si.unit_id IS NULL
+                      AND si.unit_id IS DISTINCT FROM u.id
                       AND si.base_units IS NOT NULL
                     """,
                     (company_id,),
@@ -812,7 +812,7 @@ class MastersLoader(BaseLoader):
                     WHERE g.parent_name = p.name
                       AND g.company_id = p.company_id
                       AND g.company_id = %s
-                      AND g.parent_id IS NULL
+                      AND g.parent_id IS DISTINCT FROM p.id
                       AND g.parent_name IS NOT NULL
                     """,
                     (company_id,),
@@ -829,7 +829,7 @@ class MastersLoader(BaseLoader):
                     WHERE cc.parent_name = p.name
                       AND cc.company_id = p.company_id
                       AND cc.company_id = %s
-                      AND cc.parent_id IS NULL
+                      AND cc.parent_id IS DISTINCT FROM p.id
                       AND cc.parent_name IS NOT NULL
                     """,
                     (company_id,),
@@ -846,7 +846,7 @@ class MastersLoader(BaseLoader):
                     WHERE b.stock_item_name = si.name
                       AND b.company_id = si.company_id
                       AND b.company_id = %s
-                      AND b.stock_item_id IS NULL
+                      AND b.stock_item_id IS DISTINCT FROM si.id
                       AND b.stock_item_name IS NOT NULL
                     """,
                     (company_id,),
@@ -861,7 +861,7 @@ class MastersLoader(BaseLoader):
                     WHERE b.godown_name = g.name
                       AND b.company_id = g.company_id
                       AND b.company_id = %s
-                      AND b.godown_id IS NULL
+                      AND b.godown_id IS DISTINCT FROM g.id
                       AND b.godown_name IS NOT NULL
                     """,
                     (company_id,),
