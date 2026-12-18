@@ -76,6 +76,13 @@ class Company:
                 totals[e["ledger"]] = totals.get(e["ledger"], Decimal(0)) + e["amount"]
         for l in self.ledgers:
             l["closing"] = l["opening"] + totals.get(l["name"], Decimal(0))
+        # Like Tally, the reserved Profit & Loss A/c carries the year's running
+        # profit as its closing balance, though no voucher line ever posts it.
+        revenue = {"Sales Accounts", "Purchase Accounts", "Indirect Expenses"}
+        profit = sum((l["closing"] for l in self.ledgers if l["parent"] in revenue), Decimal(0))
+        for l in self.ledgers:
+            if l.get("reserved") == "Profit & Loss A/c":
+                l["closing"] = l["opening"] + profit
 
 
 # Tally's reserved accounting groups (subset). parent None = primary group.
@@ -140,6 +147,8 @@ def build_company(
                           "gstin": None})
 
     # Opening balances that net to zero: assets (Dr, negative) vs capital (Cr, positive)
+    add_ledger("Profit & Loss A/c", None)
+    c.ledgers[-1]["reserved"] = "Profit & Loss A/c"
     add_ledger("Cash", "Cash-in-Hand", _d(-50000))
     add_ledger("HDFC Bank", "Bank Accounts", _d(-450000))
     add_ledger("Owner's Capital", "Capital Account", _d(500000))

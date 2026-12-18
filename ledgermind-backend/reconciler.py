@@ -26,6 +26,9 @@ from loaders import BaseLoader
 
 logger = logging.getLogger("ledgermind.reconciler")
 
+# Reserved name of the ledger Tally uses to carry the running profit/loss.
+PROFIT_AND_LOSS = "Profit & Loss A/c"
+
 
 class Reconciler:
     """Compares Tally aggregates against PostgreSQL to prove data integrity."""
@@ -143,14 +146,23 @@ class Reconciler:
             with self.loader.get_cursor() as cur:
                 cur.execute(
                     """
+                    WITH tb AS (
+                        -- Tally reports the year's running profit as the
+                        -- closing balance of its reserved Profit & Loss A/c;
+                        -- no voucher posts it, so only its opening balance
+                        -- belongs in a trial balance.
+                        SELECT CASE WHEN raw_json->>'@RESERVEDNAME' = %s
+                                    THEN opening_balance ELSE closing_balance END AS bal
+                        FROM ledgers
+                        WHERE company_id = %s
+                    )
                     SELECT
-                        SUM(closing_balance) AS net_balance,
-                        SUM(CASE WHEN closing_balance > 0 THEN closing_balance ELSE 0 END) AS total_debit,
-                        SUM(CASE WHEN closing_balance < 0 THEN ABS(closing_balance) ELSE 0 END) AS total_credit
-                    FROM ledgers
-                    WHERE company_id = %s
+                        SUM(bal) AS net_balance,
+                        SUM(CASE WHEN bal > 0 THEN bal ELSE 0 END) AS total_debit,
+                        SUM(CASE WHEN bal < 0 THEN ABS(bal) ELSE 0 END) AS total_credit
+                    FROM tb
                     """,
-                    (company_id,),
+                    (PROFIT_AND_LOSS, company_id),
                 )
                 row = cur.fetchone()
                 net = float(row[0] or 0)
@@ -257,9 +269,12 @@ class Reconciler:
         while a ledger missing from Postgres altogether is a FAIL.
         """
         try:
+            # Profit & Loss A/c's closing balance is Tally's computed profit,
+            # not a sum of voucher lines, so it cannot be rebuilt: skip it.
             tally = {
                 l.get("NAME"): Decimal(str(BaseLoader.safe_numeric(l.get("CLOSINGBALANCE"))))
-                for l in self.extractor_masters.fetch_ledger_balances() if l.get("NAME")
+                for l in self.extractor_masters.fetch_ledger_balances()
+                if l.get("NAME") and l.get("@RESERVEDNAME") != PROFIT_AND_LOSS
             }
             with self.loader.get_cursor() as cur:
                 cur.execute(

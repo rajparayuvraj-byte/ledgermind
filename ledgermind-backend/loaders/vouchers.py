@@ -51,6 +51,7 @@ class VouchersLoader(BaseLoader):
             "inserted": 0,
             "updated": 0,
             "skipped": 0,
+            "failed": 0,
             "ledger_entries": 0,
             "inventory_entries": 0,
             "godown_allocations": 0,
@@ -87,7 +88,7 @@ class VouchersLoader(BaseLoader):
 
         logger.info(
             f"  Vouchers: {stats['inserted']} inserted, {stats['updated']} updated, "
-            f"{stats['skipped']} skipped"
+            f"{stats['skipped']} skipped, {stats['failed']} failed"
         )
         logger.info(
             f"  Line items: {stats['ledger_entries']} ledger entries, "
@@ -153,7 +154,7 @@ class VouchersLoader(BaseLoader):
             return cur.rowcount
 
     def _load_one_by_one(self, company_id: int, batch: list[dict], features: dict) -> dict[str, int]:
-        stats = dict.fromkeys(("inserted", "updated", "skipped", "ledger_entries",
+        stats = dict.fromkeys(("inserted", "updated", "skipped", "failed", "ledger_entries",
                                "inventory_entries", "godown_allocations",
                                "cost_centre_allocations"), 0)
         for record in batch:
@@ -162,7 +163,7 @@ class VouchersLoader(BaseLoader):
                 result = self._upsert_voucher_with_entries(company_id, guid, record, features)
             except Exception as e:
                 logger.error(f"Failed to load voucher {guid}: {e}")
-                stats["skipped"] += 1
+                stats["failed"] += 1
                 continue
             stats[result["action"]] += 1
             for k in ("ledger_entries", "inventory_entries", "godown_allocations",
@@ -195,7 +196,7 @@ class VouchersLoader(BaseLoader):
             ))
         by_guid = {h[1]: r for h, r in zip(headers, batch)}
 
-        stats = dict.fromkeys(("inserted", "updated", "skipped", "ledger_entries",
+        stats = dict.fromkeys(("inserted", "updated", "skipped", "failed", "ledger_entries",
                                "inventory_entries", "godown_allocations",
                                "cost_centre_allocations"), 0)
 
@@ -316,19 +317,15 @@ class VouchersLoader(BaseLoader):
         )
 
         # Calculate total amount from ledger entries
-        ledger_entries = record.get(
+        ledger_entries = self._as_list(record.get(
             "ALLLEDGERENTRIES_LIST",
             record.get("ALLLEDGERENTRIES.LIST", [])
-        )
-        if not isinstance(ledger_entries, list):
-            ledger_entries = []
+        ))
 
-        inventory_entries = record.get(
+        inventory_entries = self._as_list(record.get(
             "ALLINVENTORYENTRIES_LIST",
             record.get("ALLINVENTORYENTRIES.LIST", [])
-        )
-        if not isinstance(inventory_entries, list):
-            inventory_entries = []
+        ))
 
         # Total amount = sum of positive (debit) amounts
         total_amount = sum(
@@ -491,12 +488,10 @@ class VouchersLoader(BaseLoader):
 
                 # Explode godown allocations if feature is active
                 if ie_id and features.get("is_multi_godown_active", False):
-                    gd_allocs = entry.get(
+                    gd_allocs = self._as_list(entry.get(
                         "BATCHALLOCATIONS_LIST",
                         entry.get("BATCHALLOCATIONS.LIST", [])
-                    )
-                    if not isinstance(gd_allocs, list):
-                        gd_allocs = [gd_allocs] if gd_allocs else []
+                    ))
 
                     for alloc in gd_allocs:
                         gd_name = alloc.get("GODOWNNAME", alloc.get("godown_name", ""))
@@ -639,8 +634,10 @@ class VouchersLoader(BaseLoader):
 
     @staticmethod
     def _as_list(value: Any) -> list:
+        # Real Tally sends empty list tags (<ALLINVENTORYENTRIES.LIST> </…>) on
+        # every voucher, which parse to "": keep only real entries.
         if isinstance(value, list):
-            return value
+            return [v for v in value if isinstance(v, dict)]
         return [value] if isinstance(value, dict) else []
 
     @classmethod

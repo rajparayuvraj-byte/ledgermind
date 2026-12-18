@@ -8,6 +8,8 @@ Mirrors the quirks of Tally's collection export that the parser has to cope with
   * nested collections use .LIST tags:   <ALLLEDGERENTRIES.LIST>…</ALLLEDGERENTRIES.LIST>
   * cost centres sit two levels deep:    CATEGORYALLOCATIONS.LIST → COSTCENTREALLOCATIONS.LIST
   * rates carry a unit:                  <RATE>120.00/Mtr</RATE>
+  * empty list tags on every voucher:    <ALLINVENTORYENTRIES.LIST>  </ALLINVENTORYENTRIES.LIST>
+  * Profit & Loss A/c's closing balance is the running profit, posted by no voucher
   * primary groups' parent is invalid XML: <PARENT TYPE="String">&#4; Primary</PARENT>
 """
 
@@ -55,8 +57,8 @@ def _parent(parent: str | None) -> str:
 
 
 def ledger(l: dict) -> str:
-    return (f"<LEDGER NAME={quoteattr(l['name'])} RESERVEDNAME=\"\">"
-            f"{_name_list(l['name'])}{_f('PARENT', l['parent'])}"
+    return (f"<LEDGER NAME={quoteattr(l['name'])} RESERVEDNAME={quoteattr(l.get('reserved', ''))}>"
+            f"{_name_list(l['name'])}{_parent(l['parent'])}"
             f"{_f('OPENINGBALANCE', l['opening'], 'Amount')}"
             f"{_f('CLOSINGBALANCE', l['closing'], 'Amount')}"
             f"{_f('COUNTRYNAME', 'India')}{_f('LEDGERSTATE', 'Maharashtra')}"
@@ -109,6 +111,11 @@ def voucher(v: dict) -> str:
             f"<ISDEEMEDPOSITIVE>{deemed}</ISDEEMEDPOSITIVE>"
             f"<AMOUNT>{e['amount']:.2f}</AMOUNT>{cc}</ALLLEDGERENTRIES.LIST>"
         )
+    # Real Tally sends empty list tags on every voucher (e-way bill details,
+    # and the inventory list on accounting vouchers): <X.LIST>      </X.LIST>
+    parts.append("<EWAYBILLDETAILS.LIST>      </EWAYBILLDETAILS.LIST>")
+    if not v["inventory_entries"]:
+        parts.append("<ALLINVENTORYENTRIES.LIST>      </ALLINVENTORYENTRIES.LIST>")
     for i in v["inventory_entries"]:
         deemed = "Yes" if i["amount"] < 0 else "No"
         parts.append(
