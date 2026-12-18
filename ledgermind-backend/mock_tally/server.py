@@ -60,6 +60,14 @@ class MockTally:
         def keep(objs):
             return [o for o in objs if min_alter is None or o["alterid"] > min_alter]
 
+        master_tags = {"group": ("GROUP", c.groups), "ledger": ("LEDGER", c.ledgers),
+                       "unit": ("UNIT", c.units), "stockgroup": ("STOCKGROUP", c.stock_groups),
+                       "stockitem": ("STOCKITEM", c.stock_items), "godown": ("GODOWN", c.godowns),
+                       "costcentre": ("COSTCENTRE", c.cost_centres)}
+        if methods == {"GUID"} and ctype.lower() in master_tags:
+            tag, objs = master_tags[ctype.lower()]
+            return render.envelope("".join(render.master_guid(tag, o) for o in keep(objs)))
+
         t = ctype.lower()
         if t == "company":
             return render.envelope(render.company_features(c.name, c.features))

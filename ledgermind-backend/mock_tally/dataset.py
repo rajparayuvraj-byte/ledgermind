@@ -52,6 +52,13 @@ class Company:
         self.recompute_closing_balances()
         return v
 
+    def delete_master(self, kind: str, name: str) -> dict:
+        """Simulate deleting a master in Tally, e.g. delete_master("ledgers", "Travel")."""
+        objs = getattr(self, kind)
+        obj = next(o for o in objs if o["name"] == name)
+        objs.remove(obj)
+        return obj
+
     def delete_voucher(self, voucher: dict) -> None:
         """Simulate deleting a voucher in Tally (no ALTERID is bumped)."""
         self.vouchers.remove(voucher)
@@ -215,7 +222,7 @@ def build_company(
                 l["amount"] = sign * l["amount"]
             v["inventory_entries"] = lines
         else:
-            amt = _d(rng.uniform(500, 60000))
+            amt = _d(rng.uniform(500, 60000 if vtype == "Payment" else 15000))
             bank = rng.choice(["HDFC Bank", "Cash"])
             if vtype == "Receipt":
                 party = rng.choice(_CUSTOMERS)

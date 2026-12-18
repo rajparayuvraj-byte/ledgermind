@@ -177,3 +177,63 @@ def test_reconciler_flags_ledger_missing_from_postgres(db, tally, sync, company)
     res = recon(company.name)
     assert res["tally_ledger_balances"]["status"] == "FAIL"
     assert res["tally_ledger_balances"]["details"]["missing"] == ["Travel"]
+
+
+# ── Masters deleted in Tally ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("second_run", ["incremental", "full"])
+def test_master_deleted_in_tally_is_removed(db, tally, sync, company, second_run):
+    company.ledgers.append({"name": "Old Suspense", "parent": "Current Liabilities",
+                            "guid": "suspense-guid", "alterid": 10**6,
+                            "opening": Decimal(0), "closing": Decimal(0), "gstin": None})
+    company.cost_centres.append({"name": "Closed Branch", "parent": None,
+                                 "guid": "closed-guid", "alterid": 10**6 + 1})
+    tally(company)
+    sync(company.name)
+    assert scalar(db, "SELECT COUNT(*) FROM ledgers WHERE name = 'Old Suspense'") == 1
+
+    company.delete_master("ledgers", "Old Suspense")
+    company.delete_master("cost_centres", "Closed Branch")
+    flags = {"force_full_sync": True} if second_run == "full" else {}
+    assert sync(company.name, **flags) == 0
+    assert scalar(db, "SELECT COUNT(*) FROM ledgers WHERE name = 'Old Suspense'") == 0
+    assert scalar(db, "SELECT COUNT(*) FROM ledgers") == len(company.ledgers)
+    assert scalar(db, "SELECT COUNT(*) FROM cost_centres") == len(company.cost_centres)
+
+
+def test_deleting_a_referenced_master_orphans_instead_of_crashing(db, tally, sync, company):
+    """Tally normally refuses to delete a ledger with vouchers; if data ever
+    disagrees, the delete still succeeds and the reconciler reports the orphans."""
+    tally(company)
+    sync(company.name)
+    from loaders import MastersLoader
+    keep = {l["guid"] for l in company.ledgers if l["name"] != "Sales"}
+    n = MastersLoader().delete_missing_masters(1, "ledgers", keep)
+    assert n == 1
+    assert scalar(db, """SELECT COUNT(*) FROM voucher_ledger_entries
+                         WHERE ledger_name = 'Sales' AND ledger_id IS NULL""") > 0
+
+
+def test_empty_guid_list_never_wipes_a_table(db, tally, sync, company):
+    tally(company)
+    sync(company.name)
+    from loaders import MastersLoader
+    assert MastersLoader().delete_missing_masters(1, "ledgers", set()) == 0
+    assert scalar(db, "SELECT COUNT(*) FROM ledgers") == len(company.ledgers)
+
+
+def test_feature_switched_on_triggers_full_pass(db, tally, sync):
+    from conftest import current_fy_start
+    from mock_tally import build_company
+    c = build_company("Growing Co", n_vouchers=30, fy_start=current_fy_start(), seed=11)
+    real = dict(c.features)
+    c.features["is_cost_centres_active"] = False        # first sync: cost centres off
+    tally(c)
+    sync(c.name)
+    assert scalar(db, "SELECT COUNT(*) FROM cost_centres") == 0
+
+    c.features.update(real)                             # switched on in Tally — no ALTERID bumps
+    assert sync(c.name) == 0
+    assert scalar(db, "SELECT COUNT(*) FROM cost_centres") == len(c.cost_centres)
+    n_cc = sum(len(e["cost_centres"]) for v in c.vouchers for e in v["ledger_entries"])
+    assert scalar(db, "SELECT COUNT(*) FROM cost_centre_allocations") == n_cc

@@ -85,6 +85,43 @@ class MastersExtractor(TallyExtractor):
             self.min_alterid = min_alterid
         return self._extract_collection(response, "LEDGER")
 
+    # table name → (Tally object type, XML tag, feature flag that gates it)
+    GUID_TRACKED = {
+        "groups":       ("Group", "GROUP", None),
+        "ledgers":      ("Ledger", "LEDGER", None),
+        "units":        ("Unit", "UNIT", "is_inventory_active"),
+        "stock_groups": ("StockGroup", "STOCKGROUP", "is_inventory_active"),
+        "stock_items":  ("StockItem", "STOCKITEM", "is_inventory_active"),
+        "godowns":      ("Godown", "GODOWN", "is_multi_godown_active"),
+        "cost_centres": ("CostCentre", "COSTCENTRE", "is_cost_centres_active"),
+    }
+
+    def fetch_master_guids(self, features: dict[str, bool]) -> dict[str, set[str]]:
+        """
+        GUIDs of every master Tally currently holds, per table (GUID-only
+        requests, no ALTERID filter). Deleting a master in Tally bumps no
+        ALTERID, so this is how deletions are detected. Batches are skipped:
+        they are sub-objects of stock items with no GUID of their own.
+        """
+        min_alterid, self.min_alterid = self.min_alterid, None
+        out: dict[str, set[str]] = {}
+        try:
+            for table, (entity_type, tag, flag) in self.GUID_TRACKED.items():
+                if flag and not features.get(flag, False):
+                    continue
+                xml = self._build_collection_envelope(
+                    collection_name=f"{entity_type}Guids",
+                    entity_type=entity_type,
+                    native_methods=["GUID"],
+                )
+                out[table] = {
+                    r.get("GUID") for r in self._extract_collection(self._post_xml(xml), tag)
+                    if isinstance(r, dict) and r.get("GUID")
+                }
+        finally:
+            self.min_alterid = min_alterid
+        return out
+
     def fetch_ledgers_by_group(self, group_name: str) -> list[dict[str, Any]]:
         """
         Fetch ledgers belonging to a specific group.

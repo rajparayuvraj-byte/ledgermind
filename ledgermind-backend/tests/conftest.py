@@ -70,8 +70,8 @@ def database():
     conn = psycopg2.connect(settings.db_dsn)
     conn.autocommit = True
     with conn.cursor() as cur:
-        for f in ("001_create_tables.sql", "003_materialized_views.sql"):
-            cur.execute((BACKEND / "sql" / f).read_text())
+        for f in ("001_create_tables.sql", "003_materialized_views.sql", "004_fk_on_delete.sql"):
+            cur.execute((BACKEND / "sql" / f).read_text(encoding="utf-8"))
     yield conn
     conn.close()
     with admin.cursor() as cur:

@@ -116,6 +116,10 @@ def voucher(v: dict) -> str:
     return "".join(parts)
 
 
+def master_guid(tag: str, e: dict) -> str:
+    return f"<{tag} NAME={quoteattr(e['name'])}>{_f('GUID', e['guid'])}</{tag}>"
+
+
 def voucher_guid(v: dict) -> str:
     return f"<VOUCHER>{_f('GUID', v['guid'])}</VOUCHER>"
 

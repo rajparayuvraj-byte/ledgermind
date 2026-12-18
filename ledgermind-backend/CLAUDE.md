@@ -105,24 +105,18 @@ and a reachable PostgreSQL. Exit codes: `0` ok, `1` reconciliation FAIL, `2` ext
 
 ## Known gaps / gotchas (confirm before relying on these)
 
-1. ~~Reconciler does not compare against Tally~~ — **fixed**: `tally_vouchers` (GUID set
-   equality for the range) and `tally_ledger_balances` (Tally closing = opening + synced
-   lines; WARN if the range doesn't cover book history). Uses `Reconciler(company_name)`.
-2. ~~Company scoping on extraction~~ — **fixed**: extractors carry `company_name` and
-   every collection request sends `SVCURRENTCOMPANY` (test:
-   `test_sync_targets_the_requested_company_not_the_active_one`).
-3. ~~"Incremental" is re-fetch-then-skip~~ — **fixed**: `$AlterID > watermark` TDL filter
-   (`extractor.min_alterid`), single request; watermark only advances on success;
-   ledger closing balances refreshed every run (they change without an ALTERID bump).
-4. `sql/002_reconciliation.sql` contains only commented reference queries; nothing to run.
-5. **Daily chunking = ~365 HTTP round-trips** a year. Benchmark (`benchmarks/`): 5k vouchers
-   at 100 ms Tally latency take 42 s daily vs 4.8 s monthly. Prefer `monthly`.
-6. ~~No tests~~ — `pytest` suite (unit + end-to-end via `mock_tally/` + Postgres), CI in
-   `.github/workflows/ci.yml`. Run: `TEST_DB_HOST=localhost TEST_DB_PASSWORD=… pytest`.
-7. Deleted **vouchers** are removed (GUID-set diff per range). Deleted **masters** are not yet.
-8. `mock_tally/` follows Tally's documented XML (TYPE attributes, `.LIST` nesting,
-   `CATEGORYALLOCATIONS` → `COSTCENTREALLOCATIONS`, `rate/unit`). Confirm field-level
-   details against a live TallyPrime export and add a captured fixture when possible.
+Phase 1 gaps are closed (each has tests): Tally-side reconciliation, company
+scoping, true ALTERID incremental sync, voucher + master deletion, feature
+switched on between runs, monthly chunking default, Windows-safe output.
+What remains, by design:
+
+1. `tally_ledger_balances` is exact only when the synced range covers the book
+   history; otherwise it WARNs (not FAILs).
+2. Batches have no Tally GUID (pseudo-GUIDs), so they're upserted but not
+   deletion-checked.
+3. `mock_tally/` follows Tally's documented XML. Capture a real TallyPrime export
+   into `tests/` as a fixture when one is available.
+4. `sql/002_reconciliation.sql` holds commented reference queries only.
 
 When you touch any of these, update this section and `roadmap.md`.
 
