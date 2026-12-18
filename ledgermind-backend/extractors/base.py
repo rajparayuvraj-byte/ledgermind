@@ -10,6 +10,7 @@ Uses Python's built-in xml.etree.ElementTree — zero new dependencies.
 """
 
 import json
+import re
 import time
 import logging
 import xml.etree.ElementTree as ET
@@ -23,6 +24,22 @@ from config import settings
 
 
 logger = logging.getLogger("ledgermind.extractor")
+
+# Real TallyPrime marks the root of the group tree as "&#4; Primary": a
+# top-level group's PARENT is <PARENT TYPE="String">&#4; Primary</PARENT>.
+# Treat it as "no parent", which is what the loaders expect for primary groups.
+_PRIMARY_PARENT = re.compile(r">\s*(?:&#0*4;|&#x0*4;|\x04)\s*Primary\s*<")
+
+# &#4; and other control characters are forbidden in XML 1.0 and ElementTree
+# rejects the whole document, so drop any that remain before parsing.
+_INVALID_XML_CHARS = re.compile(
+    r"&#(?:0*(?:[0-8]|1[124-9]|2\d|3[01])|x0*(?:[0-8bBcCeEfF]|1[0-9a-fA-F]));"
+    r"|[\x00-\x08\x0b\x0c\x0e-\x1f]"
+)
+
+
+def _strip_invalid_xml_chars(text: str) -> str:
+    return _INVALID_XML_CHARS.sub("", _PRIMARY_PARENT.sub("><", text))
 
 
 class TallyExtractor:
@@ -87,7 +104,7 @@ class TallyExtractor:
                         f"Tally rejected the request: {raw_text[:200]}"
                     )
 
-                root = ET.fromstring(raw_text)
+                root = ET.fromstring(_strip_invalid_xml_chars(raw_text))
                 data = self._xml_to_dict(root)
 
                 logger.debug(

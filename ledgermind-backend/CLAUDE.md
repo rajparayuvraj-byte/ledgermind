@@ -114,8 +114,13 @@ What remains, by design:
    history; otherwise it WARNs (not FAILs).
 2. Batches have no Tally GUID (pseudo-GUIDs), so they're upserted but not
    deletion-checked.
-3. `mock_tally/` follows Tally's documented XML. Capture a real TallyPrime export
-   into `tests/` as a fixture when one is available.
+3. `mock_tally/` follows Tally's documented XML plus the quirks seen on a real
+   TallyPrime (Edit Log, Educational Mode, Dec 2026): `&#4; Primary` as the parent
+   of primary groups, no "List of Companies" report, SVTODATE not honoured on
+   Voucher collections, empty `*.LIST` tags on every voucher, and a reserved
+   Profit & Loss A/c whose closing balance is the running profit. A full sync of
+   that real company reconciled 6/6. Still worth capturing a larger real export
+   (GST, cost centres, godowns) into `tests/` as a fixture.
 4. `sql/002_reconciliation.sql` holds commented reference queries only.
 
 When you touch any of these, update this section and `roadmap.md`.

@@ -355,6 +355,13 @@ def run_pipeline(args: argparse.Namespace) -> int:
             voucher_stats = vouchers_loader.load_vouchers(
                 company_id, vouchers_data, features
             )
+            if voucher_stats.get("failed"):
+                # Recording this as a success would advance the ALTERID
+                # watermark past the failed vouchers, and incremental syncs
+                # would never fetch them again.
+                raise RuntimeError(
+                    f"{voucher_stats['failed']} of {len(vouchers_data)} vouchers failed to load"
+                )
 
             # Remove vouchers Tally no longer has. Skipped when Tally returned
             # nothing at all, so an empty/failed response can never wipe a ledger.

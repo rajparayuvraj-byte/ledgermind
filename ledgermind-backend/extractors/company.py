@@ -1,7 +1,7 @@
 """
 Company Extractor — Fetches the list of available companies from Tally.
 
-Uses the native "List of Companies" report — works on any TallyPrime
+Uses a Company collection export — works on any TallyPrime
 installation with zero custom TDL.
 """
 
@@ -19,21 +19,24 @@ class CompanyExtractor(TallyExtractor):
 
     def fetch_companies(self) -> list[dict[str, Any]]:
         """
-        Fetch all companies available in the connected Tally instance.
+        Fetch all companies loaded in the connected Tally instance.
 
-        Sends the native "List of Companies" report request:
-            <ENVELOPE>
-              <HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER>
-              <BODY><EXPORTDATA><REQUESTDESC>
-                <REPORTNAME>List of Companies</REPORTNAME>
-              </REQUESTDESC></EXPORTDATA></BODY>
-            </ENVELOPE>
+        Sends a Company collection export with no SVCURRENTCOMPANY, which
+        TallyPrime answers with every loaded company:
+            <COLLECTION><COMPANY NAME="Acme Corp">…</COMPANY>…</COLLECTION>
+
+        (The old "List of Companies" report does not exist in TallyPrime; it
+        answers "Could not find Report 'List of Companies'!".)
 
         Returns:
             List of company dicts. Each dict contains at minimum a 'NAME' field.
             Example: [{"NAME": "Acme Corp Pvt Ltd"}, {"NAME": "Beta Industries"}]
         """
-        xml = self._build_report_envelope("List of Companies")
+        xml = self._build_collection_envelope(
+            collection_name="CompanyList",
+            entity_type="Company",
+            native_methods=["Name"],
+        )
         logger.info("Fetching company list from Tally...")
 
         response = self._post_xml(xml)

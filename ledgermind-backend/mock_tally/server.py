@@ -51,6 +51,10 @@ class MockTally:
                                   "from": frm, "to": to, "min_alterid": min_alter})
 
         if report == "List of Companies":
+            # Tally.ERP 9 only: TallyPrime has no such report.
+            return "<RESPONSE><LINEERROR>Could not find Report 'List of Companies'!</LINEERROR></RESPONSE>"
+        if ctype.lower() == "company" and root.find(".//SVCURRENTCOMPANY") is None:
+            # Like TallyPrime: an unscoped Company collection lists every loaded company.
             return render.company_list(list(self.companies))
 
         c = self.companies.get(company_name)
@@ -86,8 +90,11 @@ class MockTally:
         if t == "costcentre":
             return render.envelope("".join(render.simple_master("COSTCENTRE", x) for x in keep(c.cost_centres)))
         if t == "voucher":
+            # Real TallyPrime honours SVFROMDATE but not reliably SVTODATE on a
+            # Voucher collection: a one-month request can return later vouchers
+            # too. Mirror the worst case so the extractor must filter by date.
             lo = _parse(frm) or date.min
-            hi = _parse(to) or date.max
+            hi = date.max
             m = re.search(r'\$VoucherTypeName\s*=\s*"([^"]+)"', formulae)
             vs = [v for v in keep(c.vouchers)
                   if lo <= v["date"] <= hi and (not m or v["type"] == m.group(1))]

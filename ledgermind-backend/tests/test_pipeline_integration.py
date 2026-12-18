@@ -67,6 +67,8 @@ def test_amounts_survive_to_the_paisa(db, tally, sync, company):
     db.execute("SELECT ledger_name, SUM(amount) FROM voucher_ledger_entries GROUP BY 1")
     movement = dict(db.fetchall())
     for l in company.ledgers:
+        if l.get("reserved") == "Profit & Loss A/c":
+            continue   # its closing balance is Tally's computed profit, not voucher lines
         assert movement.get(l["name"], Decimal(0)) == l["closing"] - l["opening"], l["name"]
 
 
@@ -106,7 +108,8 @@ def test_no_orphan_foreign_keys(db, tally, sync, company):
     tally(company)
     sync(company.name)
     checks = {
-        "ledger→group": "SELECT COUNT(*) FROM ledgers WHERE group_id IS NULL",
+        # Profit & Loss A/c sits directly under Primary in Tally, so it has no group.
+        "ledger→group": "SELECT COUNT(*) FROM ledgers WHERE group_id IS NULL AND parent_name IS NOT NULL",
         "group→parent": "SELECT COUNT(*) FROM groups WHERE parent_id IS NULL AND parent_name IS NOT NULL",
         "entry→ledger": "SELECT COUNT(*) FROM voucher_ledger_entries WHERE ledger_id IS NULL",
         "inv→item": "SELECT COUNT(*) FROM voucher_inventory_entries WHERE stock_item_id IS NULL",
@@ -269,7 +272,7 @@ def test_one_bad_voucher_does_not_sink_its_batch(db):
     loader = VouchersLoader()
     stats = loader.load_vouchers(cid, [_voucher("g1", 1), _voucher("bad", 1, date="not-a-date"),
                                        _voucher("g2", 1)])
-    assert (stats["inserted"], stats["skipped"]) == (2, 1)
+    assert (stats["inserted"], stats["skipped"], stats["failed"]) == (2, 0, 1)
     assert scalar(db, "SELECT COUNT(*) FROM voucher_ledger_entries") == 4
 
 
@@ -280,3 +283,37 @@ def test_duplicate_guid_in_one_response_keeps_newest(db):
                                                  _voucher("g1", 3, amount="1.00")])
     assert stats["inserted"] == 1
     assert scalar(db, "SELECT MAX(amount) FROM voucher_ledger_entries") == Decimal("999.00")
+
+
+def test_failed_voucher_fails_the_sync_and_is_retried(db, tally, sync, company, monkeypatch):
+    """A voucher that fails to load must not be skipped forever by incremental sync."""
+    from loaders import VouchersLoader
+    tally(company)
+    bad = company.vouchers[0]["guid"]
+    real = VouchersLoader._upsert_voucher_with_entries
+
+    def flaky(self, company_id, guid, record, features):
+        if guid == bad:
+            raise ValueError("simulated bad voucher")
+        return real(self, company_id, guid, record, features)
+
+    def no_batch(*args, **kwargs):
+        raise ValueError("force the one-by-one path")
+
+    real_batch = VouchersLoader._load_batch
+    monkeypatch.setattr(VouchersLoader, "_load_batch", no_batch)
+    monkeypatch.setattr(VouchersLoader, "_upsert_voucher_with_entries", flaky)
+    assert sync(company.name) == 2
+    assert scalar(db, "SELECT COUNT(*) FROM vouchers WHERE tally_guid = %s", bad) == 0
+
+    monkeypatch.setattr(VouchersLoader, "_load_batch", real_batch)
+    monkeypatch.setattr(VouchersLoader, "_upsert_voucher_with_entries", real)
+    assert sync(company.name) == 0
+    assert scalar(db, "SELECT COUNT(*) FROM vouchers") == len(company.vouchers)
+
+
+def test_profit_and_loss_ledger_does_not_break_reconciliation(db, tally, sync, company):
+    pl = next(l for l in company.ledgers if l.get("reserved") == "Profit & Loss A/c")
+    assert pl["closing"] != pl["opening"]   # the mock carries a running profit, like Tally
+    tally(company)
+    assert sync(company.name) == 0
