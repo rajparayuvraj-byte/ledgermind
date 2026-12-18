@@ -1,15 +1,23 @@
 """
 Reconciler — Validates data integrity between Tally and PostgreSQL.
 
-Runs automated checks:
+PostgreSQL-internal checks:
   1. Master row counts (per entity type)
   2. Voucher row counts (total + by type)
-  3. Trial Balance totals
-  4. Daybook debit/credit totals
-  5. FK integrity (orphaned references)
+  3. Trial balance nets to zero
+  4. FK integrity (orphaned references)
+
+Checks against live Tally (when a company name and date range are given):
+  5. tally_vouchers        — the set of voucher GUIDs in the range matches
+                             Tally exactly (nothing missing, nothing extra)
+  6. tally_ledger_balances — every Tally ledger exists in Postgres, and its
+                             Tally closing balance equals opening balance plus
+                             the sum of its synced voucher lines
 """
 
 import logging
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from extractors import MastersExtractor, VouchersExtractor
@@ -22,12 +30,15 @@ logger = logging.getLogger("ledgermind.reconciler")
 class Reconciler:
     """Compares Tally aggregates against PostgreSQL to prove data integrity."""
 
-    def __init__(self):
-        self.extractor_masters = MastersExtractor()
+    def __init__(self, company_name: str | None = None):
+        self.company_name = company_name
+        self.extractor_masters = MastersExtractor(company_name)
+        self.extractor_vouchers = VouchersExtractor(company_name)
         self.loader = BaseLoader()
         self.loader.connect()
 
-    def run_all_checks(self, company_id: int) -> dict[str, dict]:
+    def run_all_checks(self, company_id: int, start: date | None = None,
+                       end: date | None = None) -> dict[str, dict]:
         """
         Run all reconciliation checks for a company.
 
@@ -46,6 +57,9 @@ class Reconciler:
         results["voucher_count"] = self._check_voucher_count(company_id)
         results["trial_balance"] = self._check_trial_balance(company_id)
         results["fk_integrity"] = self._check_fk_integrity(company_id)
+        if self.company_name and start and end:
+            results["tally_vouchers"] = self._check_tally_vouchers(company_id, start, end)
+            results["tally_ledger_balances"] = self._check_tally_ledger_balances(company_id)
 
         # Summary
         passed = sum(1 for r in results.values() if r["status"] == "PASS")
@@ -55,7 +69,7 @@ class Reconciler:
         print(f"🔍 Reconciliation Results: {passed}/{total} checks passed")
         print("─" * 50)
         for check_name, result in results.items():
-            icon = "✅" if result["status"] == "PASS" else "❌"
+            icon = {"PASS": "✅", "WARN": "⚠️ "}.get(result["status"], "❌")
             print(f"  {icon} {check_name}: {result['status']}")
             if result.get("message"):
                 print(f"     {result['message']}")
@@ -208,6 +222,68 @@ class Reconciler:
                 "message": message,
                 "details": orphans,
             }
+        except Exception as e:
+            return {"status": "FAIL", "message": str(e), "details": {}}
+
+    def _check_tally_vouchers(self, company_id: int, start: date, end: date) -> dict:
+        """Compare the voucher GUID sets of Tally and Postgres for a date range."""
+        try:
+            tally = self.extractor_vouchers.fetch_voucher_guids(start, end)
+            with self.loader.get_cursor() as cur:
+                cur.execute(
+                    "SELECT tally_guid FROM vouchers WHERE company_id = %s AND date BETWEEN %s AND %s",
+                    (company_id, start, end),
+                )
+                pg = {r[0] for r in cur.fetchall()}
+            missing, extra = tally - pg, pg - tally
+            ok = not missing and not extra
+            return {
+                "status": "PASS" if ok else "FAIL",
+                "message": (f"Tally {len(tally)} · Postgres {len(pg)} vouchers ({start} → {end})"
+                            + ("" if ok else f" · missing {len(missing)} · extra {len(extra)}")),
+                "details": {"tally": len(tally), "postgres": len(pg),
+                            "missing": sorted(missing)[:10], "extra": sorted(extra)[:10]},
+            }
+        except Exception as e:
+            return {"status": "FAIL", "message": str(e), "details": {}}
+
+    def _check_tally_ledger_balances(self, company_id: int) -> dict:
+        """
+        Tally's own closing balance per ledger vs. what Postgres can rebuild
+        from its opening balance and the synced voucher lines.
+
+        A mismatch means voucher lines are missing or wrong — or that the
+        books have history before the synced date range — so it is a WARN,
+        while a ledger missing from Postgres altogether is a FAIL.
+        """
+        try:
+            tally = {
+                l.get("NAME"): Decimal(str(BaseLoader.safe_numeric(l.get("CLOSINGBALANCE"))))
+                for l in self.extractor_masters.fetch_ledger_balances() if l.get("NAME")
+            }
+            with self.loader.get_cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT l.name, l.opening_balance + COALESCE(SUM(e.amount), 0)
+                    FROM ledgers l
+                    LEFT JOIN voucher_ledger_entries e ON e.ledger_id = l.id
+                    WHERE l.company_id = %s
+                    GROUP BY l.id
+                    """,
+                    (company_id,),
+                )
+                rebuilt = dict(cur.fetchall())
+            missing = sorted(set(tally) - set(rebuilt))
+            off = {n: float(tally[n] - rebuilt[n]) for n in tally
+                   if n in rebuilt and abs(tally[n] - rebuilt[n]) > Decimal("0.005")}
+            status = "FAIL" if missing else ("WARN" if off else "PASS")
+            msg = f"{len(tally)} Tally ledgers: {len(tally) - len(missing) - len(off)} match to the paisa"
+            if off:
+                msg += f", {len(off)} differ"
+            if missing:
+                msg += f", {len(missing)} missing in Postgres"
+            return {"status": status, "message": msg,
+                    "details": {"missing": missing[:10], "differences": dict(list(off.items())[:10])}}
         except Exception as e:
             return {"status": "FAIL", "message": str(e), "details": {}}
 

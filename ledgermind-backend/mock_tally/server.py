@@ -41,11 +41,14 @@ class MockTally:
         company_name = (root.findtext(".//SVCURRENTCOMPANY") or "").strip() or self.active
         frm = root.findtext(".//SVFROMDATE")
         to = root.findtext(".//SVTODATE")
-        vfilter = root.findtext(".//SYSTEM[@TYPE='Formulae']") or ""
+        formulae = " ".join(e.text or "" for e in root.iter("SYSTEM") if e.get("TYPE") == "Formulae")
+        methods = {(e.text or "").strip().upper() for e in root.iter("NATIVEMETHOD")}
+        m_alter = re.search(r"\$AlterID\s*>\s*(\d+)", formulae)
+        min_alter = int(m_alter.group(1)) if m_alter else None
         with self._lock:
             self.requests.append({"report": report, "type": ctype, "company": company_name,
                                   "explicit_company": root.find(".//SVCURRENTCOMPANY") is not None,
-                                  "from": frm, "to": to})
+                                  "from": frm, "to": to, "min_alterid": min_alter})
 
         if report == "List of Companies":
             return render.company_list(list(self.companies))
@@ -54,28 +57,34 @@ class MockTally:
         if c is None:
             return "<RESPONSE>Could not find Company</RESPONSE>"
 
+        def keep(objs):
+            return [o for o in objs if min_alter is None or o["alterid"] > min_alter]
+
         t = ctype.lower()
         if t == "company":
             return render.envelope(render.company_features(c.name, c.features))
         if t == "group":
-            return render.envelope("".join(render.group(g) for g in c.groups))
+            return render.envelope("".join(render.group(g) for g in keep(c.groups)))
         if t == "ledger":
-            return render.envelope("".join(render.ledger(l) for l in c.ledgers))
+            return render.envelope("".join(render.ledger(l) for l in keep(c.ledgers)))
         if t == "unit":
-            return render.envelope("".join(render.unit(u) for u in c.units))
+            return render.envelope("".join(render.unit(u) for u in keep(c.units)))
         if t == "stockgroup":
-            return render.envelope("".join(render.simple_master("STOCKGROUP", s) for s in c.stock_groups))
+            return render.envelope("".join(render.simple_master("STOCKGROUP", s) for s in keep(c.stock_groups)))
         if t == "stockitem":
-            return render.envelope("".join(render.stock_item(s) for s in c.stock_items))
+            return render.envelope("".join(render.stock_item(s) for s in keep(c.stock_items)))
         if t == "godown":
-            return render.envelope("".join(render.simple_master("GODOWN", g) for g in c.godowns))
+            return render.envelope("".join(render.simple_master("GODOWN", g) for g in keep(c.godowns)))
         if t == "costcentre":
-            return render.envelope("".join(render.simple_master("COSTCENTRE", x) for x in c.cost_centres))
+            return render.envelope("".join(render.simple_master("COSTCENTRE", x) for x in keep(c.cost_centres)))
         if t == "voucher":
             lo = _parse(frm) or date.min
             hi = _parse(to) or date.max
-            m = re.search(r'\$VoucherTypeName\s*=\s*"([^"]+)"', vfilter)
-            vs = [v for v in c.vouchers if lo <= v["date"] <= hi and (not m or v["type"] == m.group(1))]
+            m = re.search(r'\$VoucherTypeName\s*=\s*"([^"]+)"', formulae)
+            vs = [v for v in keep(c.vouchers)
+                  if lo <= v["date"] <= hi and (not m or v["type"] == m.group(1))]
+            if methods == {"GUID"}:   # lightweight GUID listing, like Tally honours NATIVEMETHOD
+                return render.envelope("".join(render.voucher_guid(v) for v in vs))
             return render.envelope("".join(render.voucher(v) for v in vs))
         return render.envelope("")
 

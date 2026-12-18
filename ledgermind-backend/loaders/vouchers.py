@@ -130,6 +130,23 @@ class VouchersLoader(BaseLoader):
         RETURNING id, tally_guid, (xmax = 0) AS is_insert
     """
 
+    def delete_missing(self, company_id: int, start: date, end: date,
+                       tally_guids: set[str]) -> int:
+        """
+        Delete vouchers in [start, end] that Tally no longer has (deleted or
+        cancelled-and-removed in Tally). Line items cascade.
+        """
+        with self.get_cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM vouchers
+                WHERE company_id = %s AND date BETWEEN %s AND %s
+                  AND NOT (tally_guid = ANY(%s))
+                """,
+                (company_id, start, end, list(tally_guids)),
+            )
+            return cur.rowcount
+
     def _load_one_by_one(self, company_id: int, batch: list[dict], features: dict) -> dict[str, int]:
         stats = dict.fromkeys(("inserted", "updated", "skipped", "ledger_entries",
                                "inventory_entries", "godown_allocations",

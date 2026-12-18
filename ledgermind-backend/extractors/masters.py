@@ -65,6 +65,26 @@ class MastersExtractor(TallyExtractor):
         logger.info(f"  ✅ {len(ledgers)} ledgers extracted")
         return ledgers
 
+    def fetch_ledger_balances(self) -> list[dict[str, Any]]:
+        """
+        Fetch every ledger's current closing balance (Name + ClosingBalance only).
+
+        Closing balance is derived from vouchers: editing a voucher moves it
+        without bumping the ledger's ALTERID. So balances are always fetched
+        in full, even during an incremental sync.
+        """
+        min_alterid, self.min_alterid = self.min_alterid, None
+        try:
+            xml = self._build_collection_envelope(
+                collection_name="LedgerBalances",
+                entity_type="Ledger",
+                native_methods=["Name", "ClosingBalance"],
+            )
+            response = self._post_xml(xml)
+        finally:
+            self.min_alterid = min_alterid
+        return self._extract_collection(response, "LEDGER")
+
     def fetch_ledgers_by_group(self, group_name: str) -> list[dict[str, Any]]:
         """
         Fetch ledgers belonging to a specific group.

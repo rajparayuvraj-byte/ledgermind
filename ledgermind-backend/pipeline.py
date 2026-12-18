@@ -98,6 +98,13 @@ def select_sync_mode() -> tuple[str, date | None, date | None]:
         print("  Please enter 1 or 2")
 
 
+def current_financial_year(today: date | None = None) -> tuple[date, date]:
+    """Indian financial year (1 April – 31 March) containing `today`."""
+    today = today or date.today()
+    start_year = today.year if today.month >= 4 else today.year - 1
+    return date(start_year, 4, 1), date(start_year + 1, 3, 31)
+
+
 # ── Pipeline ──────────────────────────────────────────────────────────
 
 def run_pipeline(args: argparse.Namespace) -> int:
@@ -160,8 +167,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
             print(f"❌ Company '{args.company}' not found in database")
             return 2
 
-        reconciler = Reconciler()
-        results = reconciler.run_all_checks(company["id"])
+        reconciler = Reconciler(args.company)
+        results = reconciler.run_all_checks(company["id"], *current_financial_year())
         reconciler.close()
 
         has_failure = any(r["status"] == "FAIL" for r in results.values())
@@ -191,7 +198,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
     if args.force_full_sync:
         sync_mode = "full"
         start_date = end_date = None
-        print("\n⚡ Force full sync requested")
+        print("\n⚡ Force full sync requested — wiping local data for this company")
+        masters_loader.wipe_company_data(company_id)
     elif is_first_sync:
         print("\n🔍 Checking sync history...")
         print("  → First sync for this company.")
@@ -238,8 +246,18 @@ def run_pipeline(args: argparse.Namespace) -> int:
         company_id, sync_mode, "masters"
     )
 
+    last_master_alterid = (
+        masters_loader.get_last_alterid(company_id, "masters")
+        if sync_mode == "incremental" else None
+    )
+    if last_master_alterid is not None:
+        print(f"  ⚡ Incremental: masters with ALTERID > {last_master_alterid}")
+        masters_extractor.min_alterid = last_master_alterid
+
     try:
         masters_data = masters_extractor.fetch_all_masters(features)
+        masters_extractor.min_alterid = None
+        masters_loader.refresh_ledger_balances(company_id, masters_extractor.fetch_ledger_balances())
         master_stats = masters_loader.load_all_masters(
             company_id, masters_data, features
         )
@@ -268,7 +286,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
             rows_inserted=sum(s.get("inserted", 0) for s in master_stats.values()),
             rows_updated=sum(s.get("updated", 0) for s in master_stats.values()),
             rows_skipped=sum(s.get("skipped", 0) for s in master_stats.values()),
-            max_alterid=max_alterid,
+            max_alterid=max(max_alterid, last_master_alterid or 0),
             status="success",
         )
         print(f"  ✅ Masters loaded ({total_masters} records, FK resolution done)")
@@ -282,49 +300,61 @@ def run_pipeline(args: argparse.Namespace) -> int:
         return 2
 
     # ── Extract & Load Vouchers ───────────────────────────────────
+    if sync_mode == "range":
+        v_start, v_end = start_date, end_date
+    else:
+        v_start, v_end = current_financial_year()
+
     if not args.masters_only:
         voucher_log_id = vouchers_loader.log_sync_start(
             company_id, sync_mode, "vouchers"
         )
 
         try:
-            if sync_mode == "full" or sync_mode == "incremental":
-                # For full sync: use a very wide date range
-                # For incremental: we still fetch all dates but AlterID guard handles dedup
-                if start_date and end_date:
-                    v_start, v_end = start_date, end_date
-                else:
-                    # Default: current financial year (April to March)
-                    today = date.today()
-                    if today.month >= 4:
-                        v_start = date(today.year, 4, 1)
-                        v_end = date(today.year + 1, 3, 31)
-                    else:
-                        v_start = date(today.year - 1, 4, 1)
-                        v_end = date(today.year, 3, 31)
+            print(f"  📅 Voucher range: {v_start} → {v_end}")
 
-                print(f"  📅 Voucher range: {v_start} → {v_end}")
-                vouchers_data = vouchers_extractor.fetch_vouchers(v_start, v_end)
-
-            elif sync_mode == "range":
-                vouchers_data = vouchers_extractor.fetch_vouchers(
-                    start_date, end_date
-                )
+            last_voucher_alterid = (
+                vouchers_loader.get_last_alterid(company_id, "vouchers")
+                if sync_mode == "incremental" else None
+            )
+            if last_voucher_alterid is not None:
+                # True incremental: ask Tally only for vouchers created/edited
+                # since the last successful sync, in a single request.
+                print(f"  ⚡ Incremental: vouchers with ALTERID > {last_voucher_alterid}")
+                vouchers_extractor.min_alterid = last_voucher_alterid
+                vouchers_data = vouchers_extractor.fetch_vouchers(v_start, v_end, chunked=False)
+                vouchers_extractor.min_alterid = None
+                # Deletions don't bump any ALTERID, so compare GUID sets instead.
+                tally_guids = vouchers_extractor.fetch_voucher_guids(v_start, v_end)
             else:
-                vouchers_data = []
+                vouchers_data = vouchers_extractor.fetch_vouchers(v_start, v_end)
+                tally_guids = {v.get("GUID") for v in vouchers_data if v.get("GUID")}
 
             voucher_stats = vouchers_loader.load_vouchers(
                 company_id, vouchers_data, features
             )
 
+            # Remove vouchers Tally no longer has. Skipped when Tally returned
+            # nothing at all, so an empty/failed response can never wipe a ledger.
+            deleted = 0
+            if tally_guids:
+                deleted = vouchers_loader.delete_missing(company_id, v_start, v_end, tally_guids)
+            elif vouchers_data:
+                logger.warning("No voucher GUIDs returned; skipping deletion check")
+
+            fetched_max = max((vouchers_loader.safe_int(v.get("ALTERID")) for v in vouchers_data),
+                              default=0)
             vouchers_loader.log_sync_complete(
                 voucher_log_id,
                 rows_fetched=len(vouchers_data),
                 rows_inserted=voucher_stats.get("inserted", 0),
                 rows_updated=voucher_stats.get("updated", 0),
                 rows_skipped=voucher_stats.get("skipped", 0),
+                max_alterid=max(fetched_max, last_voucher_alterid or 0),
                 status="success",
             )
+            if deleted:
+                print(f"  🗑️  Removed {deleted} vouchers deleted in Tally")
             print(
                 f"  ✅ Vouchers loaded ({voucher_stats.get('inserted', 0) + voucher_stats.get('updated', 0)} records, "
                 f"{voucher_stats.get('ledger_entries', 0)} ledger entries, "
@@ -344,8 +374,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
     # ── Reconciliation ────────────────────────────────────────────
     print("\n🔍 Running reconciliation...")
-    reconciler = Reconciler()
-    results = reconciler.run_all_checks(company_id)
+    reconciler = Reconciler(company_name)
+    results = reconciler.run_all_checks(company_id, v_start, v_end)
     reconciler.close()
 
     has_failure = any(r["status"] == "FAIL" for r in results.values())

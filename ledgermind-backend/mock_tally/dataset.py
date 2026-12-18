@@ -37,7 +37,25 @@ class Company:
         """Simulate an edit in Tally: apply changes and bump ALTERID."""
         entity.update(changes)
         entity["alterid"] = self._next_alterid()
+        self.recompute_closing_balances()   # like Tally: balances move, ledger ALTERID doesn't
         return entity
+
+    def add_voucher_like(self, template: dict, **changes) -> dict:
+        """Simulate entering a new voucher in Tally (new GUID, next ALTERID)."""
+        import copy
+        v = copy.deepcopy(template)
+        v.update(changes)
+        v["guid"] = str(uuid.uuid4())
+        v["number"] = f"{v['number']}-NEW"
+        v["alterid"] = self._next_alterid()
+        self.vouchers.append(v)
+        self.recompute_closing_balances()
+        return v
+
+    def delete_voucher(self, voucher: dict) -> None:
+        """Simulate deleting a voucher in Tally (no ALTERID is bumped)."""
+        self.vouchers.remove(voucher)
+        self.recompute_closing_balances()
 
     def _next_alterid(self) -> int:
         everything = (self.groups + self.ledgers + self.units + self.stock_groups

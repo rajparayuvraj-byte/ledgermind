@@ -116,6 +116,10 @@ def voucher(v: dict) -> str:
     return "".join(parts)
 
 
+def voucher_guid(v: dict) -> str:
+    return f"<VOUCHER>{_f('GUID', v['guid'])}</VOUCHER>"
+
+
 def company_features(name: str, f: dict) -> str:
     return (f"<COMPANY NAME={quoteattr(name)}>{_name_list(name)}"
             f"{_f('ISINVENTORYON', f['is_inventory_active'], 'Logical')}"

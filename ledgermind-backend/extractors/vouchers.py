@@ -29,9 +29,18 @@ class VouchersExtractor(TallyExtractor):
         start_date: date,
         end_date: date,
         voucher_type: str | None = None,
+        chunked: bool = True,
     ) -> list[dict[str, Any]]:
         """
         Fetch all vouchers within a date range, chunked by CHUNK_INTERVAL.
+
+        With chunked=False the whole range goes in one request — used by
+        incremental sync, where the ALTERID filter keeps the payload small.
+
+        Raises:
+            RuntimeError: if any chunk failed. A partial extraction must not be
+            recorded as a successful sync, or incremental sync would advance its
+            ALTERID watermark past the vouchers that were never fetched.
 
         Args:
             start_date: Start of the period (inclusive).
@@ -42,7 +51,8 @@ class VouchersExtractor(TallyExtractor):
         Returns:
             Combined list of all voucher dicts across all chunks.
         """
-        chunks = self._generate_chunks(start_date, end_date)
+        chunks = (self._generate_chunks(start_date, end_date) if chunked
+                  else [(start_date, end_date)])
         all_vouchers: list[dict] = []
         failed_chunks: list[dict] = []
 
@@ -90,8 +100,34 @@ class VouchersExtractor(TallyExtractor):
             # Built outside the f-string: nested same-quote f-strings need Python 3.12+
             spans = [f"{c['start']}→{c['end']}" for c in failed_chunks]
             logger.warning(f"  ⚠️  Failed chunks: {spans}")
+            self._failed_chunks = failed_chunks
+            raise RuntimeError(f"{len(failed_chunks)} of {len(chunks)} voucher chunks failed: {spans}")
 
+        self._failed_chunks = []
         return all_vouchers
+
+    def fetch_voucher_guids(self, start_date: date, end_date: date) -> set[str]:
+        """
+        Return the GUIDs of every voucher Tally holds in a date range, in one
+        lightweight request (GUID only, no line items, no ALTERID filter).
+        Used to detect vouchers deleted in Tally and by the reconciler.
+        """
+        min_alterid, self.min_alterid = self.min_alterid, None
+        try:
+            xml = self._build_collection_envelope(
+                collection_name="VoucherGuids",
+                entity_type="Voucher",
+                native_methods=["GUID"],
+                from_date=start_date.strftime("%Y%m%d"),
+                to_date=end_date.strftime("%Y%m%d"),
+            )
+            response = self._post_xml(xml)
+        finally:
+            self.min_alterid = min_alterid
+        return {
+            v.get("GUID") for v in self._extract_collection(response, "VOUCHER")
+            if isinstance(v, dict) and v.get("GUID")
+        }
 
     def fetch_vouchers_by_type(
         self,

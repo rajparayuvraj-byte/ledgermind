@@ -179,6 +179,15 @@ class BaseLoader:
                 ),
             )
 
+    def wipe_company_data(self, company_id: int) -> None:
+        """Delete every synced row for a company (keeps the company row)."""
+        with self.get_cursor() as cur:
+            cur.execute("DELETE FROM vouchers WHERE company_id = %s", (company_id,))
+            for table in ("batches", "stock_items", "stock_groups", "units", "godowns",
+                          "cost_centres", "ledgers", "groups", "sync_log"):
+                cur.execute(f"DELETE FROM {table} WHERE company_id = %s", (company_id,))
+            cur.execute("UPDATE companies SET last_full_sync = NULL WHERE id = %s", (company_id,))
+
     def get_last_alterid(self, company_id: int, entity_type: str) -> int | None:
         """
         Get the max ALTERID from the last successful sync for incremental syncing.
