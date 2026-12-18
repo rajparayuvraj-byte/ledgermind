@@ -8,6 +8,7 @@ Mirrors the quirks of Tally's collection export that the parser has to cope with
   * nested collections use .LIST tags:   <ALLLEDGERENTRIES.LIST>…</ALLLEDGERENTRIES.LIST>
   * cost centres sit two levels deep:    CATEGORYALLOCATIONS.LIST → COSTCENTREALLOCATIONS.LIST
   * rates carry a unit:                  <RATE>120.00/Mtr</RATE>
+  * primary groups' parent is invalid XML: <PARENT TYPE="String">&#4; Primary</PARENT>
 """
 
 from __future__ import annotations
@@ -39,10 +40,18 @@ def envelope(inner: str) -> str:
 
 def group(g: dict) -> str:
     return (f"<GROUP NAME={quoteattr(g['name'])} RESERVEDNAME=\"\">"
-            f"{_name_list(g['name'])}{_f('PARENT', g['parent'])}"
+            f"{_name_list(g['name'])}{_parent(g['parent'])}"
             f"{_f('GUID', g['guid'])}{_f('ALTERID', ' ' + str(g['alterid']), 'Number')}"
             f"{_f('ISREVENUE', g['name'] in ('Sales Accounts', 'Purchase Accounts', 'Indirect Expenses'), 'Logical')}"
             f"{_f('ISADDABLE', True, 'Logical')}</GROUP>")
+
+
+def _parent(parent: str | None) -> str:
+    # TallyPrime names the root of the group tree "&#4; Primary": a character
+    # reference XML 1.0 forbids, which a strict parser rejects outright.
+    if parent is None:
+        return '<PARENT TYPE="String">&#4; Primary</PARENT>'
+    return _f("PARENT", parent)
 
 
 def ledger(l: dict) -> str:

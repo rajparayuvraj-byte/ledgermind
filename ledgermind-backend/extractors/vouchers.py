@@ -117,7 +117,7 @@ class VouchersExtractor(TallyExtractor):
             xml = self._build_collection_envelope(
                 collection_name="VoucherGuids",
                 entity_type="Voucher",
-                native_methods=["GUID"],
+                native_methods=["GUID", "Date"],
                 from_date=start_date.strftime("%Y%m%d"),
                 to_date=end_date.strftime("%Y%m%d"),
             )
@@ -125,8 +125,10 @@ class VouchersExtractor(TallyExtractor):
         finally:
             self.min_alterid = min_alterid
         return {
-            v.get("GUID") for v in self._extract_collection(response, "VOUCHER")
-            if isinstance(v, dict) and v.get("GUID")
+            v.get("GUID")
+            for v in _within(self._extract_collection(response, "VOUCHER"),
+                             start_date, end_date)
+            if v.get("GUID")
         }
 
     def fetch_vouchers_by_type(
@@ -203,7 +205,8 @@ class VouchersExtractor(TallyExtractor):
         )
 
         response = self._post_xml(xml)
-        return self._extract_collection(response, "VOUCHER")
+        return _within(self._extract_collection(response, "VOUCHER"),
+                       chunk_start, chunk_end)
 
     def _generate_chunks(
         self, start_date: date, end_date: date
@@ -246,3 +249,24 @@ class VouchersExtractor(TallyExtractor):
                 current += timedelta(days=1)
 
         return chunks
+
+
+def _within(vouchers: list, start: date, end: date) -> list[dict]:
+    """
+    Keep only vouchers dated inside [start, end].
+
+    Real TallyPrime does not reliably honour SVFROMDATE/SVTODATE on a Voucher
+    collection: a one-month request can come back with later vouchers too, so
+    chunked extraction would load the same voucher several times. Records with
+    no parseable DATE are kept, so nothing is silently dropped.
+    """
+    lo, hi = start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
+    kept = []
+    for v in vouchers:
+        if not isinstance(v, dict):
+            continue
+        d = str(v.get("DATE") or "").strip()
+        if len(d) == 8 and d.isdigit() and not (lo <= d <= hi):
+            continue
+        kept.append(v)
+    return kept
